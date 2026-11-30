@@ -512,6 +512,12 @@ const prefs = p => store.setPrefs(p).then(r => { if (S.info) S.info.preferences 
 
 function showPaths() {
   if (!S.info) return;
+  updateWhere();
+  if (BROWSER && S.file) {
+    setStatus(S.fileNeedsPerm ? `⚠ Click Save to let Ghant keep saving to ${S.file.fileName}`
+                              : `Saved to the file ${S.file.fileName} on this computer`);
+    return;
+  }
   if (BROWSER && S.info.folder.state !== "connected") {
     setStatus(S.saved ? `Saved on this computer (in this browser)` : `Charts save on this computer, in this browser`);
     return;
@@ -546,10 +552,60 @@ async function confirmDiscard() {
   if (S.saved) { await save(false, true); return true; }
   return !!(await ask("Discard changes?", "This chart hasn't been saved yet. Continue without saving?", { ok: "Discard" }));
 }
+async function saveToFile(rec, gesture) {
+  try {
+    S.file = await store.writeFile(rec, { ...S.project, name: rec.name, zoom: S.zoom }, gesture);
+    S.project.name = S.file.name; S.saved = true; S.dirty = false; S.fileNeedsPerm = false;
+    updateTitle(); showPaths();
+    return true;
+  } catch (err) {
+    if (err.code === "perm") {
+      S.file = rec; S.fileNeedsPerm = true; showPaths();
+      if (gesture) toast("Ghant wasn't given permission to save to that file", true);
+      return false;
+    }
+    toast("Save failed: " + err.message, true); return false;
+  }
+}
+async function saveBrowser(saveAs, quiet) {
+  const gesture = !quiet;                       // a real click / Ctrl+S (needed for permission prompts)
+  if (S.file && !saveAs) {
+    const ok = await saveToFile(S.file, gesture);
+    if (ok && !quiet) toast("Saved");
+    return ok;
+  }
+  const useFolder = S.info.folder.state === "connected" && !saveAs;
+  if ((saveAs || !S.saved) && store.canPickFile && !useFolder) {
+    // the normal "Save As" window: pick any folder and file name on this computer
+    let handle;
+    try { handle = await store.pickSaveFile(store.safeName(S.project.name || "My project") + ".ghant.json"); }
+    catch (err) { if (err.name !== "AbortError") toast("Couldn't save: " + err.message, true); return false; }
+    const ok = await saveToFile(store.newFileRecord(handle), true);
+    if (ok) toast(`Saved to ${handle.name}`);
+    return ok;
+  }
+  if (saveAs && !store.canPickFile) {
+    const name = await ask("Save as", `This browser can't choose a save location directly.
+
+` +
+      `Ghant will keep the chart in this browser on this computer, <b>and</b> download a copy as a file ` +
+      `(your browser puts it in Downloads, or asks you where if that's switched on in its settings).`,
+      { input: S.project.name || "My project", ok: "Save" });
+    if (!name) return false;
+    const ok = await saveStore(name, quiet, true);
+    if (ok) store.downloadFile(store.safeName(name) + ".ghant.json", JSON.stringify({ ...S.project, zoom: S.zoom }, null, 2));
+    return ok;
+  }
+  return saveStore(null, quiet, saveAs);
+}
 async function save(saveAs = false, quiet = false) {
   clearTimeout(autosaveTimer);
-  let name = S.project.name;
-  if (!name || saveAs || !S.saved) {
+  if (BROWSER) return saveBrowser(saveAs, quiet);
+  return saveStore(null, quiet, saveAs);
+}
+async function saveStore(presetName, quiet, saveAs) {
+  let name = presetName || S.project.name;
+  if (!presetName && (!name || saveAs || !S.saved)) {
     name = await ask(saveAs ? "Save as" : "Save chart", whereText(), { input: name || "My project", ok: "Save" });
     if (!name) return false;
     const exists = (await store.list()).projects.some(p => p.name.toLowerCase() === store.safeName(name).toLowerCase());
@@ -559,7 +615,7 @@ async function save(saveAs = false, quiet = false) {
   }
   try {
     const r = await store.save(name, { ...S.project, name, zoom: S.zoom });
-    S.project.name = r.name; S.saved = true; S.dirty = false;
+    S.project.name = r.name; S.saved = true; S.dirty = false; S.file = null; S.fileNeedsPerm = false;
     updateTitle(); showPaths();
     if (!quiet) toast("Saved");
     return true;
@@ -569,13 +625,49 @@ async function loadProject(name, fromTemplate = false) {
   const data = fromTemplate ? await store.loadTemplate(name) : await store.load(name);
   S.project = normalize(data);
   S.saved = !fromTemplate; S.dirty = fromTemplate; S.sel = null; S.undo = []; S.redo = [];
+  S.file = null; S.fileNeedsPerm = false;
   if (fromTemplate) S.project.name = null;
   if (data.zoom && ZOOM[data.zoom]) S.zoom = data.zoom;
   render(); showPaths();
   scrollToDay(S.project.tasks.length ? Math.min(...S.project.tasks.map(t => span(t)[0])) : todayN());
 }
+function showChart(data) {
+  S.project = normalize(data);
+  S.sel = null; S.undo = []; S.redo = [];
+  if (data.zoom && ZOOM[data.zoom]) S.zoom = data.zoom;
+  render();
+  scrollToDay(S.project.tasks.length ? Math.min(...S.project.tasks.map(t => span(t)[0])) : todayN());
+}
+// open a chart that was saved as a file (gesture=true when the user clicked)
+async function openFileRecord(rec, gesture) {
+  let data = await store.readFile(rec, gesture).catch(() => null);
+  const needsPerm = !data;
+  if (!data) data = rec.data;                       // last saved copy, until the user allows access
+  if (!data) throw new Error("couldn't read " + rec.fileName);
+  showChart({ ...data, name: rec.name });
+  S.project.name = rec.name; S.saved = true; S.dirty = false;
+  S.file = needsPerm ? rec : await store.rememberFile(rec, S.project);
+  S.fileNeedsPerm = needsPerm;
+  updateTitle(); showPaths();
+}
+async function openFromComputer() {
+  if (!store.canPickFile) return $("#importFile").click();
+  let handle;
+  try { handle = await store.pickOpenFile(); } catch (err) { if (err.name !== "AbortError") toast(err.message, true); return; }
+  let rec = null;
+  for (const r of await store.fileRecords()) if (await r.handle.isSameEntry?.(handle).catch(() => false)) { rec = { ...r, handle }; break; }
+  try { await openFileRecord(rec || store.newFileRecord(handle), true); toast(`Opened ${handle.name}`); }
+  catch (err) { toast("Couldn't open: " + err.message, true); }
+}
 async function openDialog() {
   const { projects, templates } = await store.list();
+  const files = BROWSER ? await store.fileRecords() : [];
+  $("#openPick").hidden = !BROWSER;
+  $("#openPick").textContent = store.canPickFile ? "Open a file from your computer…" : "Open a .ghant.json file…";
+  $("#fileHead").hidden = $("#fileList").hidden = !files.length;
+  $("#fileList").innerHTML = files.map(f =>
+    `<button type="button" data-file="${esc(f.id)}"><span>📄 ${esc(f.fileName)}</span><small>${String(f.modified || "").replace("T", " ")}</small></button>`).join("");
+  $("#storeHead").textContent = !BROWSER ? "Saved charts" : S.info.folder.state === "connected" ? `In your folder “${S.info.folder.name}”` : "Kept in this browser";
   $("#openList").innerHTML = projects.length ? projects.map(p =>
     `<button type="button" data-open="${esc(p.name)}"><span>${esc(p.name)}</span><small>${String(p.modified).replace("T", " ")}</small></button>`).join("")
     : `<div class="empty">No saved charts yet.</div>`;
@@ -585,17 +677,20 @@ async function openDialog() {
 }
 $("#openDlg").addEventListener("click", async e => {
   const b = e.target.closest("button"); if (!b || b.value === "cancel") return;
-  if (!(b.dataset.open || b.dataset.tpl || b.dataset.blank)) return;
+  if (!(b.dataset.open || b.dataset.tpl || b.dataset.blank || b.dataset.file || b.id === "openPick")) return;
   $("#openDlg").close();
   if (!(await confirmDiscard())) return;
   try {
-    if (b.dataset.open) await loadProject(b.dataset.open);
+    if (b.id === "openPick") await openFromComputer();
+    else if (b.dataset.file) await openFileRecord(await store.fileRecord(b.dataset.file), true);
+    else if (b.dataset.open) await loadProject(b.dataset.open);
     else if (b.dataset.tpl) await loadProject(b.dataset.tpl, true);
     else newChart();
   } catch (err) { toast("Couldn't open: " + err.message, true); }
 });
 function newChart() {
   S.project = { name: null, tasks: [] }; S.saved = false; S.dirty = false; S.sel = null; S.undo = []; S.redo = [];
+  S.file = null; S.fileNeedsPerm = false;
   render(); showPaths(); scrollToDay(todayN());
 }
 
@@ -637,11 +732,10 @@ function updateFolderBar() {
   const bar = $("#folderBar");
   if (!BROWSER) { bar.hidden = true; return; }
   const f = S.info.folder, p = S.info.preferences || {};
-  $("#folderMenu").hidden = !f.supported;
   if (f.state === "needs-permission") {
     $("#folderText").innerHTML = `Ghant needs your OK to keep using your folder <b>${esc(f.name)}</b> on this computer.`;
     $("#folderGo").textContent = "Allow"; $("#folderLater").hidden = true; bar.hidden = false;
-  } else if (f.state === "none" && f.supported && !p.folderPromptDismissed) {
+  } else if (f.state === "none" && f.supported && !p.folderPromptDismissed && !S.file) {
     $("#folderText").innerHTML = `Choose a folder on your computer for your charts, for example <b>Documents\\Ghant</b>. ` +
       `Your charts stay on this computer. Nothing is uploaded.`;
     $("#folderGo").textContent = "Choose folder…"; $("#folderLater").hidden = false; bar.hidden = false;
@@ -664,6 +758,41 @@ async function chooseFolder() {
 }
 $("#folderGo").addEventListener("click", chooseFolder);
 $("#folderLater").addEventListener("click", () => { prefs({ folderPromptDismissed: true }); $("#folderBar").hidden = true; });
+
+// "Saved in: …" button in the title bar (web version)
+function updateWhere() {
+  const b = $("#whereBtn");
+  if (!S.info) return;
+  if (!BROWSER) { b.textContent = "📁 " + S.info.data_dir; b.title = "Open the folder your charts are saved in"; return; }
+  b.textContent = S.file ? `📄 ${S.file.fileName}` : S.info.folder.state === "connected" ? `📁 ${S.info.folder.name}` : "💻 This browser";
+  b.title = "Where this chart is saved. Click to change";
+}
+function openWhere() {
+  if (!BROWSER) return store.openFolder("projects");
+  const f = S.info.folder;
+  const now = S.file ? `the file <b>${esc(S.file.fileName)}</b> on this computer`
+            : f.state === "connected" ? `your folder <b>${esc(f.name)}</b> on this computer`
+            : `this browser's private storage on this computer`;
+  $("#whereNow").innerHTML = `This chart is saved in ${now}. Nothing is uploaded.`;
+  $("#whereFile").hidden = !store.canPickFile;
+  $("#whereFolder").hidden = !f.supported;
+  $("#whereFolder").textContent = f.state === "connected" ? "Use a different Ghant folder…" : "Keep all charts in one folder…";
+  $("#whereNone").hidden = store.canPickFile || f.supported;
+  $("#whereDlg").returnValue = "";
+  $("#whereDlg").showModal();
+}
+$("#whereDlg").addEventListener("close", async () => {
+  const v = $("#whereDlg").returnValue;
+  if (v === "file") save(true);
+  else if (v === "folder") {
+    if (S.info.folder.state === "connected") { S.info = { ...S.info, ...(await store.forgetFolder()) }; }
+    chooseFolder();
+  } else if (v === "download") {
+    store.downloadFile(store.safeName(S.project.name || "My project") + ".ghant.json", JSON.stringify({ ...S.project, zoom: S.zoom }, null, 2));
+    toast("Downloaded a copy");
+  }
+});
+$("#whereBtn").addEventListener("click", openWhere);
 
 // "Install" (desktop icon) for the web version in Chrome / Edge
 let installEvt = null;
@@ -688,10 +817,10 @@ const actions = {
   "export-json": () => exportAs("json"),
   import: () => $("#importFile").click(),
   print: () => window.print(),
-  folder: () => (BROWSER ? chooseFolder() : store.openFolder("projects")),
+  folder: () => openWhere(),
   install: async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; $("#installBtn").hidden = true; },
   rename: async () => {
-    if (!S.saved) return save(true);
+    if (!S.saved || S.file) return save(true);
     const n = await ask("Rename chart", "", { input: S.project.name, ok: "Rename" });
     if (!n || n === S.project.name) return;
     try { S.project.name = await store.rename(S.project.name, n); updateTitle(); showPaths(); toast("Renamed"); }
@@ -699,6 +828,10 @@ const actions = {
   },
   "delete-chart": async () => {
     if (!S.saved) return toast("This chart isn't saved, nothing to delete");
+    if (S.file) {
+      if (!(await ask("Remove from Ghant?", `Remove “${esc(S.file.fileName)}” from Ghant's recent files?\nThe file itself stays on your computer.`, { ok: "Remove" }))) return;
+      await store.forgetFile(S.file.id); newChart(); return toast("Removed from recent files");
+    }
     if (!(await ask("Delete chart?", `Delete “${esc(S.project.name)}”?\nA copy stays in the backups.`, { ok: "Delete" }))) return;
     await store.del(S.project.name); newChart(); toast("Deleted");
   },
@@ -812,6 +945,11 @@ addEventListener("beforeunload", e => { if (S.dirty && !quitting) { if (S.saved)
     if (prefsNow.autoSchedule === false) $("#autoSched").checked = false;
     if (["light", "dark"].includes(prefsNow.theme)) setTheme(prefsNow.theme, false);
     updateFolderBar();
+    const last = BROWSER ? store.lastOpened() : null;
+    if (last?.kind === "file") {
+      const rec = await store.fileRecord(last.id);
+      if (rec) { try { await openFileRecord(rec, false); updateFolderBar(); return; } catch { /* fall through */ } }
+    }
     const recent = S.info.recent?.[0];
     if (recent) {
       try { await loadProject(recent); return; } catch { /* fall through */ }

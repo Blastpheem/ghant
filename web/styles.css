@@ -181,3 +181,12 @@ dialog menu { display: flex; gap: 8px; padding: 0; margin: 14px 0 0; }
 .folderbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 12px 8px; padding: 8px 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--sel); }
 .folderbar span { flex: 1; min-width: 240px; }
 .folderbar[hidden] { display: none; }
+.where { border: 1px dashed var(--line); background: transparent; color: var(--muted); font-size: 12px; padding: 3px 9px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.where:hover { color: var(--accent); border-color: var(--accent); }
+.where-opts { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 4px; }
+.where-opts button { text-align: left; padding: 9px 12px; }
+.where-opts button[hidden] { display: none; }
+.where-opts small { display: block; opacity: .8; font-size: 11px; }
+.note { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.note[hidden] { display: none; }
+button.wide { width: 100%; margin-bottom: 6px; }

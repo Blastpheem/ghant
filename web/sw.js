@@ -1,6 +1,6 @@
 /* Lets the web version open offline once it has been loaded.
    Only the app's own files are cached. Charts are never sent anywhere. */
-const CACHE = "ghant-v1";
+const CACHE = "ghant-v2";
 const FILES = ["./", "index.html", "app.js", "store.js", "styles.css", "icon.svg", "manifest.webmanifest"];
 
 self.addEventListener("install", e => {

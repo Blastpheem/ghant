@@ -10,10 +10,12 @@ A simple, fast Gantt chart app. Use it in your browser or install it on your com
 
 Anyone with the link can use Ghant right away. **Every chart someone makes stays on their own computer:**
 
-* **Chrome / Edge:** on first use, click **Choose folder…** and pick a folder, for example `Documents\Ghant`.
-  Ghant creates `projects/`, `backups/`, `exports/` and `templates/` inside it, and checks they're there every time it starts.
-  After a browser restart, Chrome may ask you to click **Allow** once to keep using the folder.
-* **Firefox / Safari:** charts are kept in the browser's private storage on that computer. Use **More → Export JSON** to keep a file copy.
+* **Chrome / Edge:**
+  * **Save** or **Save as…** opens the normal Windows/Mac "Save As" window, so you can pick any folder and file name. After that, Save and autosave keep writing to that file. **Open → Open a file from your computer…** opens any saved chart.
+  * Or, if you'd rather keep every chart together, choose **Keep all charts in one folder…** (for example `Documents\Ghant`). Ghant creates `projects/`, `backups/`, `exports/` and `templates/` inside it, and checks they're there every time it starts.
+  * The button next to the chart name (📄 / 📁 / 💻) always shows where the chart is saved. Click it to change.
+  * After a browser restart, Chrome may ask you to click **Allow** (or **Save**) once before Ghant can write to the file or folder again.
+* **Firefox / Safari / phones:** these browsers don't let websites choose save locations. Charts are kept in the browser's private storage on that computer, and **Save as…** also downloads a `.ghant.json` copy.
 * The page has a security rule (Content-Security-Policy) that only lets it talk to the site it came from. It can't send your charts to any server.
 * **Desktop icon:** in Chrome or Edge, click **Install app** in the toolbar, or use the install icon in the address bar. Ghant then opens from your desktop or Start menu like a normal app, and works offline.
 

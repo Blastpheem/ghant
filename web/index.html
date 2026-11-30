@@ -74,6 +74,7 @@
 <div class="titlebar">
   <span id="chartName">Untitled</span>
   <span id="dirty" class="dirty" hidden>● unsaved</span>
+  <button id="whereBtn" class="where" type="button">…</button>
   <span id="status" class="status"></span>
 </div>
 
@@ -141,9 +142,28 @@
 <dialog id="openDlg">
   <form method="dialog">
     <h2>Open chart</h2>
+    <button type="button" id="openPick" class="primary wide" hidden>Open a file from your computer…</button>
+    <h3 id="fileHead">Recent files</h3>
+    <div id="fileList" class="open-list"></div>
+    <h3 id="storeHead">Saved charts</h3>
     <div id="openList" class="open-list"></div>
     <h3>Start from a template</h3>
     <div id="tplList" class="open-list"></div>
+    <menu><span class="spacer"></span><button value="cancel">Close</button></menu>
+  </form>
+</dialog>
+
+<!-- where is this chart saved? (web version) -->
+<dialog id="whereDlg">
+  <form method="dialog">
+    <h2>Where to save</h2>
+    <p id="whereNow"></p>
+    <div class="where-opts">
+      <button value="file" id="whereFile" class="primary">Save as a file… <small>pick any folder and file name</small></button>
+      <button value="folder" id="whereFolder">Keep all charts in one folder…</button>
+      <button value="download" id="whereDownload">Download a copy</button>
+    </div>
+    <p id="whereNone" class="note">This browser can't choose save locations on your computer, so Ghant keeps charts in the browser's own storage on this computer. To pick folders and file names, open Ghant in <b>Chrome</b> or <b>Microsoft Edge</b> on a desktop computer.</p>
     <menu><span class="spacer"></span><button value="cancel">Close</button></menu>
   </form>
 </dialog>

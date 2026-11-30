@@ -21,7 +21,10 @@ const RECENT_KEY = "ghant.recent";
 
 const safeName = n => (String(n || "").trim()
   .replace(/[^\w\- .()]+/g, "_").replace(/\s+/g, " ").replace(/^[ .]+|[ .]+$/g, "").slice(0, 80)) || "Untitled";
-const nowIso = () => new Date().toISOString().slice(0, 19);
+// local date-time, e.g. 2026-11-30T13:05:12 (shown to the user in the Open list)
+const localIso = (d = new Date()) => { const p = x => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
+const nowIso = () => localIso();
 const stamp = () => { const d = new Date(), p = x => String(x).padStart(2, "0");
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${String(d.getMilliseconds()).padStart(3, "0")}`; };
 
@@ -74,6 +77,7 @@ function ServerStore(token) {
     del: name => api("/api/delete", { name }),
     async rename(o, n) { return (await api("/api/rename", { old: o, new: n })).name; },
     async exportFile(name, format, content) { return { path: (await api("/api/export", { name, format, content })).path }; },
+    canPickFile: false,
     async setPrefs(p) { const r = await api("/api/preferences", { preferences: p }); info.preferences = r; return r; },
     openFolder: which => api("/api/open-folder", { which }),
     heartbeat: () => api("/api/heartbeat", {}),
@@ -85,12 +89,16 @@ function ServerStore(token) {
 // ===================================================================== browser mode
 function idb() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open("ghant", 1);
-    r.onupgradeneeded = () => {
+    const r = indexedDB.open("ghant", 2);
+    r.onupgradeneeded = e => {
       const db = r.result;
-      db.createObjectStore("projects", { keyPath: "name" });
-      db.createObjectStore("backups", { autoIncrement: true }).createIndex("name", "name");
-      db.createObjectStore("meta");
+      if (e.oldVersion < 1) {
+        db.createObjectStore("projects", { keyPath: "name" });
+        db.createObjectStore("backups", { autoIncrement: true }).createIndex("name", "name");
+        db.createObjectStore("meta");
+      }
+      // charts the user saved as a file somewhere on their computer (Save as...)
+      if (e.oldVersion < 2) db.createObjectStore("files", { keyPath: "id" });
     };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
@@ -109,6 +117,9 @@ function tx(db, store, mode, fn) {
 function BrowserStore() {
   let db, dir = null, sub = {}, folderState = "none", folderName = "";
   const fsSupported = typeof window.showDirectoryPicker === "function";
+  const filePickSupported = typeof window.showSaveFilePicker === "function";
+  const FILE_TYPES = [{ description: "Ghant chart", accept: { "application/json": [".json"] } }];
+  const fileTitle = n => n.replace(/\.ghant\.json$|\.json$/i, "");
   const lsGet = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } };
 
@@ -173,6 +184,7 @@ function BrowserStore() {
       recent: lsGet(RECENT_KEY, []),
       preferences: lsGet(PREF_KEY, {}),
       folder: { state: folderState, name: folderName, supported: fsSupported },
+      files: { supported: filePickSupported },
     };
   }
 
@@ -219,7 +231,7 @@ function BrowserStore() {
         for await (const [n, h] of sub.projects.entries()) {
           if (h.kind !== "file" || !n.endsWith(EXT)) continue;
           const f = await h.getFile();
-          projects.push({ name: n.slice(0, -EXT.length), modified: new Date(f.lastModified).toISOString().slice(0, 19), size: f.size });
+          projects.push({ name: n.slice(0, -EXT.length), modified: localIso(new Date(f.lastModified)), size: f.size });
         }
       } else {
         for (const p of await tx(db, "projects", "readonly", s => s.getAll()))
@@ -242,7 +254,7 @@ function BrowserStore() {
         if (!rec) throw new Error("not found");
         data = rec.data;
       }
-      touchRecent(name);
+      touchRecent(name); lsSet("ghant.last", { kind: "store", name });
       return data;
     },
     async loadTemplate(name) {
@@ -265,7 +277,7 @@ function BrowserStore() {
         if (prev) await backupIdb(name, prev.data);
         await tx(db, "projects", "readwrite", s => s.put({ name, data: out, modified: out.saved }));
       }
-      touchRecent(name);
+      touchRecent(name); lsSet("ghant.last", { kind: "store", name });
       return { name, saved: out.saved, where: folderState === "connected" ? `${folderName}/projects/${name}${EXT}` : "this browser's storage" };
     },
     async del(name) {
@@ -308,6 +320,63 @@ function BrowserStore() {
       setTimeout(() => URL.revokeObjectURL(url), 5000);
       return { downloaded: fname };
     },
+    // ---- charts saved as files anywhere on the computer (Save as… / Open file…) ----
+    canPickFile: filePickSupported,
+    async pickSaveFile(suggested) {
+      let startIn = "documents";
+      if (folderState === "connected") startIn = sub.projects;
+      return window.showSaveFilePicker({ id: "ghant-file", suggestedName: suggested, startIn, types: FILE_TYPES });
+    },
+    async pickOpenFile() {
+      const [h] = await window.showOpenFilePicker({ id: "ghant-file", startIn: "documents", types: FILE_TYPES, multiple: false });
+      return h;
+    },
+    // Save to a file the user chose. ask=true only from a click (browser rule for permission prompts).
+    async writeFile(rec, data, ask) {
+      let perm = await rec.handle.queryPermission?.({ mode: "readwrite" }) ?? "granted";
+      if (perm !== "granted" && ask) perm = await rec.handle.requestPermission({ mode: "readwrite" });
+      if (perm !== "granted") { const e = new Error("needs-permission"); e.code = "perm"; throw e; }
+      const out = { ...data, schema: 1, saved: nowIso() };
+      const w = await rec.handle.createWritable();
+      await w.write(JSON.stringify(out, null, 2)); await w.close();
+      const full = { ...rec, name: data.name, fileName: rec.handle.name, data: out, modified: out.saved };
+      await tx(db, "files", "readwrite", s => s.put(full));
+      lsSet("ghant.last", { kind: "file", id: rec.id });
+      return full;
+    },
+    async readFile(rec, ask) {
+      let perm = await rec.handle.queryPermission?.({ mode: "read" }) ?? "granted";
+      if (perm !== "granted" && ask) perm = await rec.handle.requestPermission({ mode: "read" });
+      if (perm !== "granted") return null;
+      const data = JSON.parse(await (await rec.handle.getFile()).text());
+      validate(data);
+      return data;
+    },
+    newFileRecord(handle) {
+      return { id: "f" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), handle, fileName: handle.name, name: fileTitle(handle.name) };
+    },
+    async fileRecords() {
+      const all = await tx(db, "files", "readonly", s => s.getAll());
+      return all.sort((a, b) => String(b.modified).localeCompare(String(a.modified)));
+    },
+    async fileRecord(id) { return tx(db, "files", "readonly", s => s.get(id)); },
+    async rememberFile(rec, data) {
+      const full = { ...rec, name: data.name || rec.name, data, modified: nowIso() };
+      await tx(db, "files", "readwrite", s => s.put(full));
+      lsSet("ghant.last", { kind: "file", id: rec.id });
+      return full;
+    },
+    async forgetFile(id) { await tx(db, "files", "readwrite", s => s.delete(id)); },
+    lastOpened: () => lsGet("ghant.last", null),
+    markLastStore: name => lsSet("ghant.last", { kind: "store", name }),
+    // a copy for browsers that can't write files directly
+    downloadFile(fname, content) {
+      const url = URL.createObjectURL(new Blob([content], { type: "application/json" }));
+      const a = Object.assign(document.createElement("a"), { href: url, download: fname });
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    },
+    fileTitle,
     async setPrefs(p) { const m = { ...lsGet(PREF_KEY, {}), ...p }; lsSet(PREF_KEY, m); return m; },
     openFolder: async () => { throw new Error("Browsers can't open folders. Find it in File Explorer / Finder."); },
     heartbeat: async () => {}, bye: () => {}, quit: async () => {},
