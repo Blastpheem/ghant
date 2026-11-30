@@ -1,0 +1,321 @@
+/* Ghant storage layer.
+ *
+ * Two modes, same interface:
+ *   server  - the desktop launcher's localhost server writes files (ghant/storage.py)
+ *   browser - the web version (e.g. GitHub Pages). Everything stays on the visitor's
+ *             own computer:
+ *               * Chrome / Edge: a real folder they choose (e.g. Documents\Ghant).
+ *                 projects/ backups/ exports/ templates/ are created on every startup.
+ *               * Other browsers: the browser's private storage (IndexedDB) on that
+ *                 computer, plus Export/Import for files.
+ *             The page's Content-Security-Policy forbids sending data anywhere.
+ */
+(() => {
+"use strict";
+
+const EXT = ".ghant.json";
+const SUBDIRS = ["projects", "backups", "exports", "templates"];
+const MAX_BACKUPS = 20;
+const PREF_KEY = "ghant.prefs";
+const RECENT_KEY = "ghant.recent";
+
+const safeName = n => (String(n || "").trim()
+  .replace(/[^\w\- .()]+/g, "_").replace(/\s+/g, " ").replace(/^[ .]+|[ .]+$/g, "").slice(0, 80)) || "Untitled";
+const nowIso = () => new Date().toISOString().slice(0, 19);
+const stamp = () => { const d = new Date(), p = x => String(x).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${String(d.getMilliseconds()).padStart(3, "0")}`; };
+
+function sampleProject() {
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  const monday = new Date(t); monday.setDate(t.getDate() - ((t.getDay() + 6) % 7));
+  const d = o => { const x = new Date(monday); x.setDate(monday.getDate() + o);
+    return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
+  const T = (id, name, s, e, progress, color, deps, extra = {}) =>
+    ({ id, name, start: d(s), end: d(e), progress, color, deps, parent: null, owner: "", ...extra });
+  return { name: "Sample Project", schema: 1, tasks: [
+    T("t1", "Planning", 0, 4, 100, "#4f7cff", [], { group: true }),
+    T("t2", "Gather requirements", 0, 2, 100, "#4f7cff", [], { parent: "t1", owner: "Alex" }),
+    T("t3", "Scope sign-off", 4, 4, 100, "#e0a100", ["t2"], { milestone: true, parent: "t1" }),
+    T("t4", "Build", 7, 18, 35, "#16a37f", [], { group: true }),
+    T("t5", "Design", 7, 10, 80, "#16a37f", ["t3"], { parent: "t4", owner: "Sam" }),
+    T("t6", "Implementation", 11, 18, 20, "#16a37f", ["t5"], { parent: "t4", owner: "Jo" }),
+    T("t7", "Testing", 19, 23, 0, "#d9485f", ["t6"], { owner: "Alex" }),
+    T("t8", "Launch", 25, 25, 0, "#e0a100", ["t7"], { milestone: true }),
+  ] };
+}
+
+function validate(data) {
+  if (!data || typeof data !== "object" || !Array.isArray(data.tasks)) throw new Error("chart must have a 'tasks' list");
+}
+
+// ===================================================================== server mode
+function ServerStore(token) {
+  async function api(path, body) {
+    const opts = { headers: { "X-Ghant-Token": token } };
+    if (body !== undefined) { opts.method = "POST"; opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
+    const r = await fetch(path, opts);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    return j;
+  }
+  let info;
+  return {
+    mode: "server",
+    async init() {
+      const i = await api("/api/info");
+      info = { ...i, mode: "server", where: i.data_dir, folder: { state: "server" } };
+      return info;
+    },
+    info: () => info,
+    list: () => api("/api/projects"),
+    load: name => api("/api/project?name=" + encodeURIComponent(name)),
+    loadTemplate: name => api("/api/template?name=" + encodeURIComponent(name)),
+    async save(name, data) { const r = await api("/api/save", { name, data }); return { ...r, where: r.path }; },
+    del: name => api("/api/delete", { name }),
+    async rename(o, n) { return (await api("/api/rename", { old: o, new: n })).name; },
+    async exportFile(name, format, content) { return { path: (await api("/api/export", { name, format, content })).path }; },
+    async setPrefs(p) { const r = await api("/api/preferences", { preferences: p }); info.preferences = r; return r; },
+    openFolder: which => api("/api/open-folder", { which }),
+    heartbeat: () => api("/api/heartbeat", {}),
+    bye: () => navigator.sendBeacon("/api/bye?token=" + encodeURIComponent(token)),
+    quit: () => api("/api/quit", {}),
+  };
+}
+
+// ===================================================================== browser mode
+function idb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open("ghant", 1);
+    r.onupgradeneeded = () => {
+      const db = r.result;
+      db.createObjectStore("projects", { keyPath: "name" });
+      db.createObjectStore("backups", { autoIncrement: true }).createIndex("name", "name");
+      db.createObjectStore("meta");
+    };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+function tx(db, store, mode, fn) {
+  return new Promise((res, rej) => {
+    const t = db.transaction(store, mode);
+    const out = fn(t.objectStore(store));
+    t.oncomplete = () => res(out && "result" in out ? out.result : out);
+    t.onerror = () => rej(t.error);
+    t.onabort = () => rej(t.error);
+  });
+}
+
+function BrowserStore() {
+  let db, dir = null, sub = {}, folderState = "none", folderName = "";
+  const fsSupported = typeof window.showDirectoryPicker === "function";
+  const lsGet = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } };
+
+  // ---- folder (File System Access API) ----
+  async function writeText(dirH, fname, text) {
+    const fh = await dirH.getFileHandle(fname, { create: true });
+    const w = await fh.createWritable();
+    await w.write(text); await w.close();
+  }
+  async function readText(dirH, fname) { return (await (await dirH.getFileHandle(fname)).getFile()).text(); }
+  async function exists(dirH, fname) { try { await dirH.getFileHandle(fname); return true; } catch { return false; } }
+
+  // Create projects/ backups/ exports/ templates/ (and settings.json) - runs on every startup.
+  async function ensureFolders() {
+    for (const s of SUBDIRS) sub[s] = await dir.getDirectoryHandle(s, { create: true });
+    if (!(await exists(sub.templates, "Sample Project" + EXT)))
+      await writeText(sub.templates, "Sample Project" + EXT, JSON.stringify(sampleProject(), null, 2));
+    const settings = { app: "Ghant", schema: 1, folder: dir.name,
+      paths: Object.fromEntries(SUBDIRS.map(s => [s, `${dir.name}/${s}`])),
+      last_started: nowIso(), preferences: lsGet(PREF_KEY, {}), recent: lsGet(RECENT_KEY, []) };
+    await writeText(dir, "settings.json", JSON.stringify(settings, null, 2));
+  }
+  async function useHandle(h, ask) {
+    let perm = await h.queryPermission?.({ mode: "readwrite" }) ?? "granted";
+    if (perm !== "granted" && ask) perm = await h.requestPermission({ mode: "readwrite" });
+    if (perm !== "granted") { dir = null; folderState = "needs-permission"; folderName = h.name; return false; }
+    dir = h; folderName = h.name;
+    await ensureFolders();
+    folderState = "connected";
+    return true;
+  }
+
+  async function backupFolder(name, text) {
+    const bdir = await sub.backups.getDirectoryHandle(name, { create: true });
+    await writeText(bdir, stamp() + EXT, text);
+    const names = [];
+    for await (const [n, h] of bdir.entries()) if (h.kind === "file" && n.endsWith(EXT)) names.push(n);
+    names.sort();
+    for (const n of names.slice(0, -MAX_BACKUPS)) await bdir.removeEntry(n).catch(() => {});
+  }
+  async function backupIdb(name, data) {
+    await tx(db, "backups", "readwrite", s => s.add({ name, data, saved: nowIso() }));
+    const keys = await tx(db, "backups", "readonly", s => s.index("name").getAllKeys(name));
+    for (const k of keys.slice(0, -MAX_BACKUPS)) await tx(db, "backups", "readwrite", s => s.delete(k));
+  }
+
+  function touchRecent(name) { lsSet(RECENT_KEY, [name, ...lsGet(RECENT_KEY, []).filter(r => r !== name)].slice(0, 10)); }
+  function dropRecent(name, repl) {
+    lsSet(RECENT_KEY, lsGet(RECENT_KEY, []).map(r => (r === name ? repl : r)).filter(Boolean));
+  }
+
+  function info() {
+    const connected = folderState === "connected";
+    const base = connected ? folderName : "this browser's private storage on this computer";
+    return {
+      mode: "browser",
+      where: base,
+      data_dir: base,
+      paths: connected ? Object.fromEntries(SUBDIRS.map(s => [s, `${folderName}${"/"}${s}`]))
+                       : { projects: base, backups: base, exports: "your Downloads folder", templates: "built in" },
+      settings_file: connected ? `${folderName}/settings.json` : "this browser's local storage",
+      recent: lsGet(RECENT_KEY, []),
+      preferences: lsGet(PREF_KEY, {}),
+      folder: { state: folderState, name: folderName, supported: fsSupported },
+    };
+  }
+
+  const api = {
+    mode: "browser",
+    async init() {
+      db = await idb();
+      try { navigator.storage?.persist?.(); } catch { /* best effort */ }
+      const h = fsSupported ? await tx(db, "meta", "readonly", s => s.get("folder")) : null;
+      if (h) { try { await useHandle(h, false); } catch { folderState = "needs-permission"; folderName = h.name; } }
+      return info();
+    },
+    info,
+    // Must be called from a click (browser rule). Lets the user pick e.g. Documents\Ghant.
+    async connectFolder() {
+      if (!fsSupported) throw new Error("This browser can't save to a folder. Use Chrome or Edge, or Export/Import files.");
+      const h = await window.showDirectoryPicker({ id: "ghant", mode: "readwrite", startIn: "documents" });
+      if (!(await useHandle(h, true))) throw new Error("Permission to use that folder was not given");
+      await tx(db, "meta", "readwrite", s => s.put(h, "folder"));
+      // move charts that were kept in the browser into the folder (never overwrite)
+      const inBrowser = await tx(db, "projects", "readonly", s => s.getAll());
+      let moved = 0;
+      for (const p of inBrowser) {
+        if (!(await exists(sub.projects, p.name + EXT))) {
+          await writeText(sub.projects, p.name + EXT, JSON.stringify(p.data, null, 2)); moved++;
+        }
+      }
+      return { ...info(), moved };
+    },
+    async reconnectFolder() {
+      const h = await tx(db, "meta", "readonly", s => s.get("folder"));
+      if (!h) return api.connectFolder();
+      if (!(await useHandle(h, true))) throw new Error("Permission to use the folder was not given");
+      return info();
+    },
+    async forgetFolder() {
+      await tx(db, "meta", "readwrite", s => s.delete("folder"));
+      dir = null; sub = {}; folderState = "none"; folderName = "";
+      return info();
+    },
+    async list() {
+      const projects = [];
+      if (folderState === "connected") {
+        for await (const [n, h] of sub.projects.entries()) {
+          if (h.kind !== "file" || !n.endsWith(EXT)) continue;
+          const f = await h.getFile();
+          projects.push({ name: n.slice(0, -EXT.length), modified: new Date(f.lastModified).toISOString().slice(0, 19), size: f.size });
+        }
+      } else {
+        for (const p of await tx(db, "projects", "readonly", s => s.getAll()))
+          projects.push({ name: p.name, modified: p.modified, size: JSON.stringify(p.data).length });
+      }
+      projects.sort((a, b) => b.modified.localeCompare(a.modified));
+      const templates = ["Sample Project"];
+      if (folderState === "connected") {
+        for await (const [n, h] of sub.templates.entries())
+          if (h.kind === "file" && n.endsWith(EXT) && n !== "Sample Project" + EXT) templates.push(n.slice(0, -EXT.length));
+      }
+      return { projects, templates };
+    },
+    async load(name) {
+      name = safeName(name);
+      let data;
+      if (folderState === "connected") data = JSON.parse(await readText(sub.projects, name + EXT));
+      else {
+        const rec = await tx(db, "projects", "readonly", s => s.get(name));
+        if (!rec) throw new Error("not found");
+        data = rec.data;
+      }
+      touchRecent(name);
+      return data;
+    },
+    async loadTemplate(name) {
+      if (folderState === "connected") {
+        try { return JSON.parse(await readText(sub.templates, safeName(name) + EXT)); } catch { /* fall back */ }
+      }
+      if (name === "Sample Project") return sampleProject();
+      throw new Error("template not found");
+    },
+    async save(name, data) {
+      validate(data);
+      name = safeName(name);
+      const out = { ...data, name, schema: 1, saved: nowIso() };
+      const text = JSON.stringify(out, null, 2);
+      if (folderState === "connected") {
+        if (await exists(sub.projects, name + EXT)) await backupFolder(name, await readText(sub.projects, name + EXT));
+        await writeText(sub.projects, name + EXT, text);
+      } else {
+        const prev = await tx(db, "projects", "readonly", s => s.get(name));
+        if (prev) await backupIdb(name, prev.data);
+        await tx(db, "projects", "readwrite", s => s.put({ name, data: out, modified: out.saved }));
+      }
+      touchRecent(name);
+      return { name, saved: out.saved, where: folderState === "connected" ? `${folderName}/projects/${name}${EXT}` : "this browser's storage" };
+    },
+    async del(name) {
+      name = safeName(name);
+      if (folderState === "connected") {
+        if (await exists(sub.projects, name + EXT)) {
+          await backupFolder(name, await readText(sub.projects, name + EXT));
+          await sub.projects.removeEntry(name + EXT);
+        }
+      } else {
+        const prev = await tx(db, "projects", "readonly", s => s.get(name));
+        if (prev) { await backupIdb(name, prev.data); await tx(db, "projects", "readwrite", s => s.delete(name)); }
+      }
+      dropRecent(name, null);
+    },
+    async rename(o, n) {
+      o = safeName(o); n = safeName(n);
+      const { projects } = await api.list();
+      if (projects.some(p => p.name.toLowerCase() === n.toLowerCase() && p.name !== o)) throw new Error(`a chart named '${n}' already exists`);
+      const data = await api.load(o);
+      data.name = n;
+      if (folderState === "connected") {
+        await writeText(sub.projects, n + EXT, JSON.stringify(data, null, 2));
+        if (n !== o) await sub.projects.removeEntry(o + EXT);
+      } else {
+        await tx(db, "projects", "readwrite", s => { s.put({ name: n, data, modified: nowIso() }); if (n !== o) s.delete(o); });
+      }
+      dropRecent(o, n);
+      return n;
+    },
+    async exportFile(name, format, content) {
+      const fname = `${safeName(name)}-${stamp().slice(0, 15)}.${format}`;
+      if (folderState === "connected") {
+        await writeText(sub.exports, fname, content);
+        return { path: `${folderName}/exports/${fname}` };
+      }
+      const url = URL.createObjectURL(new Blob([content], { type: format === "csv" ? "text/csv" : "application/json" }));
+      const a = Object.assign(document.createElement("a"), { href: url, download: fname });
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      return { downloaded: fname };
+    },
+    async setPrefs(p) { const m = { ...lsGet(PREF_KEY, {}), ...p }; lsSet(PREF_KEY, m); return m; },
+    openFolder: async () => { throw new Error("Browsers can't open folders. Find it in File Explorer / Finder."); },
+    heartbeat: async () => {}, bye: () => {}, quit: async () => {},
+  };
+  return api;
+}
+
+const token = document.querySelector('meta[name="ghant-token"]')?.content || "";
+window.GhantStore = token && !token.startsWith("__") ? ServerStore(token) : BrowserStore();
+window.GhantStore.safeName = safeName;
+})();

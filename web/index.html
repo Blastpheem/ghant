@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="__GHANT_THEME__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="ghant-token" content="__GHANT_TOKEN__">
+<!-- Privacy guarantee: this page may only talk to the site it was loaded from.
+     It cannot send your charts to any other server. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-qyzfoPNj3n8v0HKBNxT+W9bRgKsNA1Q7w1pyDZsUxNg='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<meta name="theme-color" content="#1f2a44">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Ghant</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<script>
+  // "system" (first run): follow the OS setting until the user picks one
+  (function () { var r = document.documentElement, t = r.dataset.theme;
+    if (t !== "dark" && t !== "light") { try { t = localStorage.getItem("ghant.theme"); } catch (e) {} }
+    if (t !== "dark" && t !== "light") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    r.dataset.theme = t; })();
+</script>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="toolbar">
+  <div class="brand"><img src="icon.svg" alt="" width="22" height="22"><span>Ghant</span></div>
+  <div class="group">
+    <button data-act="new" title="New chart (Ctrl+Alt+N)">New</button>
+    <button data-act="open" title="Open chart (Ctrl+O)">Open</button>
+    <button data-act="save" title="Save (Ctrl+S)">Save</button>
+    <button data-act="saveas">Save as…</button>
+  </div>
+  <div class="group">
+    <button data-act="add" class="primary" title="Add task (Insert)">+ Task</button>
+    <button data-act="addms" title="Add milestone">+ Milestone</button>
+    <button data-act="indent" title="Make sub-task of the row above (Tab)">→</button>
+    <button data-act="outdent" title="Move out of group (Shift+Tab)">←</button>
+    <button data-act="up" title="Move up (Alt+↑)">↑</button>
+    <button data-act="down" title="Move down (Alt+↓)">↓</button>
+    <button data-act="undo" title="Undo (Ctrl+Z)">↶</button>
+    <button data-act="redo" title="Redo (Ctrl+Y)">↷</button>
+  </div>
+  <div class="group zoom">
+    <button data-zoom="day">Day</button>
+    <button data-zoom="week">Week</button>
+    <button data-zoom="month">Month</button>
+    <button data-act="today">Today</button>
+  </div>
+  <div class="group">
+    <label class="check" title="Push dependent tasks later when a predecessor moves"><input type="checkbox" id="autoSched" checked> Auto-schedule</label>
+  </div>
+  <div class="group right">
+    <button data-act="install" id="installBtn" class="primary" hidden title="Add Ghant to your desktop / Start menu">Install app</button>
+    <button data-act="theme" id="themeBtn" title="Dark mode (Ctrl+Shift+D)">☾</button>
+    <div class="menu">
+      <button data-act="menu">More ▾</button>
+      <div class="menu-list" hidden>
+        <button data-act="export-csv">Export CSV</button>
+        <button data-act="export-json">Export JSON</button>
+        <button data-act="import">Import JSON…</button>
+        <button data-act="print">Print / PDF</button>
+        <hr>
+        <button data-act="rename">Rename chart…</button>
+        <button data-act="delete-chart">Delete chart…</button>
+        <hr>
+        <button data-act="folder" id="folderMenu">Open data folder</button>
+        <button data-act="about">Where are my files?</button>
+        <hr>
+        <button data-act="quit">Quit Ghant</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<div class="titlebar">
+  <span id="chartName">Untitled</span>
+  <span id="dirty" class="dirty" hidden>● unsaved</span>
+  <span id="status" class="status"></span>
+</div>
+
+<div class="folderbar" id="folderBar" hidden>
+  <span id="folderText"></span>
+  <button id="folderGo" class="primary">Choose folder…</button>
+  <button id="folderLater">Not now (keep in this browser)</button>
+</div>
+
+<main class="split">
+  <section class="grid" id="grid">
+    <div class="grid-head">
+      <div class="c-id">#</div><div class="c-name">Task</div><div class="c-owner">Owner</div>
+      <div class="c-date">Start</div><div class="c-date">End</div><div class="c-dur">Days</div><div class="c-pct">%</div>
+    </div>
+    <div class="grid-body" id="gridBody"></div>
+  </section>
+  <div class="splitter" id="splitter"></div>
+  <section class="timeline" id="timeline">
+    <div class="tl-head" id="tlHead"></div>
+    <div class="tl-body" id="tlBody">
+      <div class="tl-canvas" id="tlCanvas">
+        <div class="tl-bg" id="tlBg"></div>
+        <svg class="tl-links" id="tlLinks"></svg>
+        <div class="tl-bars" id="tlBars"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- task editor -->
+<dialog id="taskDlg">
+  <form method="dialog" id="taskForm">
+    <h2 id="taskDlgTitle">Task</h2>
+    <label>Name <input name="name" required autocomplete="off"></label>
+    <div class="row">
+      <label>Start <input type="date" name="start" required></label>
+      <label>End <input type="date" name="end" required></label>
+      <label>Days <input type="number" name="days" min="1" step="1"></label>
+    </div>
+    <div class="row">
+      <label>Owner <input name="owner" autocomplete="off"></label>
+      <label>Progress % <input type="number" name="progress" min="0" max="100" step="5"></label>
+      <label>Color <input type="color" name="color"></label>
+    </div>
+    <div class="row">
+      <label class="check"><input type="checkbox" name="milestone"> Milestone</label>
+      <label class="check"><input type="checkbox" name="group"> Group (spans its sub-tasks)</label>
+    </div>
+    <label>Notes <textarea name="notes" rows="2"></textarea></label>
+    <fieldset>
+      <legend>Depends on (must finish first)</legend>
+      <div id="depList" class="dep-list"></div>
+    </fieldset>
+    <menu>
+      <button value="delete" class="danger" id="taskDelete">Delete</button>
+      <span class="spacer"></span>
+      <button value="cancel" formnovalidate>Cancel</button>
+      <button value="ok" class="primary">OK</button>
+    </menu>
+  </form>
+</dialog>
+
+<!-- open dialog -->
+<dialog id="openDlg">
+  <form method="dialog">
+    <h2>Open chart</h2>
+    <div id="openList" class="open-list"></div>
+    <h3>Start from a template</h3>
+    <div id="tplList" class="open-list"></div>
+    <menu><span class="spacer"></span><button value="cancel">Close</button></menu>
+  </form>
+</dialog>
+
+<!-- generic prompt / info -->
+<dialog id="msgDlg">
+  <form method="dialog">
+    <h2 id="msgTitle"></h2>
+    <div id="msgBody"></div>
+    <input id="msgInput" autocomplete="off" hidden>
+    <menu><span class="spacer"></span><button value="cancel" id="msgCancel">Cancel</button><button value="ok" class="primary" id="msgOk">OK</button></menu>
+  </form>
+</dialog>
+
+<input type="file" id="importFile" accept=".json,application/json" hidden>
+<div id="toast" class="toast" hidden></div>
+<script src="store.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,827 @@
+/* Ghant - local Gantt chart editor. No external dependencies. */
+(() => {
+"use strict";
+
+// ---------------------------------------------------------------- utilities
+const $ = (s, el = document) => el.querySelector(s);
+const store = window.GhantStore;
+const DAY = 864e5;
+const ZOOM = { day: 30, week: 14, month: 4 };            // px per day
+const ROW = 32;
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const PALETTE = ["#4f7cff","#16a37f","#e0a100","#d9485f","#8b5cf6","#0ea5b7","#f97316","#64748b"];
+
+const dnum = s => { const [y,m,d] = String(s).split("-").map(Number); return Math.round(Date.UTC(y, m - 1, d) / DAY); };
+const dstr = n => new Date(n * DAY).toISOString().slice(0, 10);
+const todayN = () => { const t = new Date(); return Math.round(Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()) / DAY); };
+const dow = n => new Date(n * DAY).getUTCDay();          // 0 = Sun
+const fmtShort = s => { const d = new Date(dnum(s) * DAY); return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`; };
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const uid = () => "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+
+let toastTimer;
+function toast(msg, err = false) {
+  const t = $("#toast");
+  t.textContent = msg; t.className = "toast" + (err ? " err" : ""); t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), err ? 5000 : 2600);
+}
+
+// ---------------------------------------------------------------- state
+const S = {
+  project: { name: null, tasks: [] },
+  saved: false,          // has a file on disk
+  dirty: false,
+  sel: null,
+  zoom: "week",
+  info: null,
+  undo: [], redo: [],
+};
+let autosaveTimer = null;
+
+function snapshot() { return JSON.stringify(S.project.tasks); }
+function commit(before) {
+  if (before !== undefined && before !== snapshot()) {
+    S.undo.push(before); if (S.undo.length > 150) S.undo.shift();
+    S.redo = [];
+  }
+  if ($("#autoSched").checked) autoSchedule();
+  markDirty();
+  render();
+}
+function markDirty() {
+  S.dirty = true; updateTitle();
+  if (S.saved && S.info?.preferences?.autosave !== false) {
+    clearTimeout(autosaveTimer);
+    autosaveTimer = setTimeout(() => save(false, true), 1500);
+  }
+}
+function updateTitle() {
+  $("#chartName").textContent = S.project.name || "Untitled (not saved yet)";
+  $("#dirty").hidden = !S.dirty;
+  document.title = (S.dirty ? "● " : "") + (S.project.name || "Untitled") + " — Ghant";
+}
+function setStatus(t) { $("#status").textContent = t; $("#status").title = t; }
+
+// ---------------------------------------------------------------- model helpers
+const byId = id => S.project.tasks.find(t => t.id === id);
+const children = id => S.project.tasks.filter(t => t.parent === id);
+function depth(t) { let d = 0, p = t.parent; while (p && d < 20) { d++; p = byId(p)?.parent; } return d; }
+function descendants(id) {
+  const out = []; const stack = [id];
+  while (stack.length) { const c = children(stack.pop()); out.push(...c); stack.push(...c.map(x => x.id)); }
+  return out;
+}
+function span(t) {                       // effective [start,end] day numbers
+  if (t.group) {
+    const kids = descendants(t.id).filter(k => !k.group);
+    if (kids.length) return [Math.min(...kids.map(k => dnum(k.start))), Math.max(...kids.map(k => dnum(k.end)))];
+  }
+  const s = dnum(t.start);
+  return [s, t.milestone ? s : Math.max(s, dnum(t.end))];
+}
+function visibleTasks() {
+  const hidden = new Set();
+  for (const t of S.project.tasks) if (t.collapsed) descendants(t.id).forEach(d => hidden.add(d.id));
+  return S.project.tasks.filter(t => !hidden.has(t.id));
+}
+function normalize(p) {
+  const tasks = Array.isArray(p.tasks) ? p.tasks : [];
+  const ids = new Set();
+  const today = dstr(todayN());
+  for (const t of tasks) {
+    if (!t.id || ids.has(t.id)) t.id = uid();
+    ids.add(t.id);
+    t.name = String(t.name ?? "Task");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(t.start)) t.start = today;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(t.end) || dnum(t.end) < dnum(t.start)) t.end = t.start;
+    t.progress = clamp(Number(t.progress) || 0, 0, 100);
+    t.color = /^#[0-9a-f]{6}$/i.test(t.color) ? t.color : PALETTE[0];
+    t.deps = Array.isArray(t.deps) ? t.deps : [];
+    t.owner = t.owner || ""; t.notes = t.notes || "";
+  }
+  for (const t of tasks) {
+    t.deps = t.deps.filter(d => ids.has(d) && d !== t.id);
+    if (t.parent && !ids.has(t.parent)) t.parent = null;
+  }
+  return { ...p, tasks };
+}
+// Push successors so they start after all their predecessors finish.
+function autoSchedule() {
+  const tasks = S.project.tasks;
+  for (let pass = 0; pass < tasks.length + 1; pass++) {
+    let moved = false;
+    for (const t of tasks) {
+      if (!t.deps.length || t.group) continue;
+      const need = Math.max(...t.deps.map(id => { const d = byId(id); if (!d) return -Infinity;
+        const [, e] = span(d); return d.milestone ? e : e + 1; }));
+      const s = dnum(t.start);
+      if (s < need) {
+        const shift = need - s;
+        t.start = dstr(s + shift); t.end = dstr(dnum(t.end) + shift); moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+}
+function isLate(t) {
+  const s = span(t)[0];
+  return t.deps.some(id => { const d = byId(id); if (!d) return false; const e = span(d)[1]; return d.milestone ? s < e : s <= e; });
+}
+
+// ---------------------------------------------------------------- rendering
+let range = [0, 0];
+function computeRange() {
+  const ts = S.project.tasks;
+  const t0 = todayN();
+  let a = t0, b = t0;
+  for (const t of ts) { const [s, e] = span(t); a = Math.min(a, s); b = Math.max(b, e); }
+  const pad = S.zoom === "month" ? 45 : S.zoom === "week" ? 14 : 5;
+  a -= pad; b += pad * 2;
+  if (S.zoom !== "day") a -= ((dow(a) + 6) % 7);           // start on Monday
+  if (b - a < 90) b = a + 90;
+  range = [a, b];
+}
+const px = () => ZOOM[S.zoom];
+const xOf = n => (n - range[0]) * px();
+
+function render() {
+  computeRange();
+  renderGrid();
+  renderTimeline();
+  updateTitle();
+  for (const b of document.querySelectorAll("[data-zoom]")) b.classList.toggle("on", b.dataset.zoom === S.zoom);
+  $('[data-act="undo"]').disabled = !S.undo.length;
+  $('[data-act="redo"]').disabled = !S.redo.length;
+}
+
+function renderGrid() {
+  const rows = visibleTasks();
+  const html = rows.map(t => {
+    const [s, e] = span(t);
+    const hasKids = children(t.id).length > 0;
+    const twist = hasKids ? (t.collapsed ? "▸" : "▾") : "";
+    const idx = S.project.tasks.indexOf(t) + 1;
+    return `<div class="grid-row${t.id === S.sel ? " sel" : ""}${t.group ? " is-group" : ""}" data-id="${t.id}">
+      <div class="c-id">${idx}</div>
+      <div class="c-name" style="padding-left:${6 + depth(t) * 16}px">
+        <span class="twist" data-twist="${hasKids ? t.id : ""}">${twist}</span>
+        <span class="dot${t.milestone ? " ms" : ""}" style="background:${t.color}"></span>
+        <span class="nm" title="${esc(t.name)}">${esc(t.name)}</span></div>
+      <div class="c-owner" title="${esc(t.owner)}">${esc(t.owner)}</div>
+      <div class="c-date">${fmtShort(dstr(s))}</div>
+      <div class="c-date">${fmtShort(dstr(e))}</div>
+      <div class="c-dur">${t.milestone ? "◆" : e - s + 1}</div>
+      <div class="c-pct">${t.group ? groupProgress(t) : t.progress}%</div></div>`;
+  }).join("");
+  $("#gridBody").innerHTML = html + `<div style="height:${ROW * 3}px"></div>`;
+}
+function groupProgress(g) {
+  const kids = descendants(g.id).filter(k => !k.group);
+  if (!kids.length) return g.progress;
+  let w = 0, p = 0;
+  for (const k of kids) { const [s, e] = span(k); const d = Math.max(1, e - s + 1); w += d; p += d * k.progress; }
+  return Math.round(p / w);
+}
+
+function renderTimeline() {
+  const rows = visibleTasks();
+  const [a, b] = range, w = (b - a + 1) * px(), h = Math.max(rows.length + 3, 1) * ROW;
+  const canvas = $("#tlCanvas");
+  canvas.style.width = w + "px"; canvas.style.height = h + "px";
+
+  // header + background columns
+  let top = "", bot = "", bg = "";
+  const t0 = todayN();
+  if (S.zoom === "month") {
+    let y = -1;
+    for (let n = a; n <= b; n++) {
+      const d = new Date(n * DAY);
+      if (d.getUTCDate() === 1 || n === a) {
+        bot += `<div class="cell" style="left:${xOf(n)}px;width:${31 * px()}px">${MONTHS[d.getUTCMonth()]}</div>`;
+        bg += `<div class="col" style="left:${xOf(n)}px"></div>`;
+      }
+      if (d.getUTCFullYear() !== y) { y = d.getUTCFullYear(); top += `<div class="cell" style="left:${xOf(n)}px;width:300px">${y}</div>`; }
+    }
+  } else {
+    let m = -1;
+    for (let n = a; n <= b; n++) {
+      const d = new Date(n * DAY);
+      if (d.getUTCMonth() !== m) { m = d.getUTCMonth();
+        top += `<div class="cell" style="left:${xOf(n)}px;width:${31 * px()}px">${MONTHS[m]} ${d.getUTCFullYear()}</div>`; }
+      const wd = dow(n);
+      if (wd === 0 || wd === 6) bg += `<div class="col weekend" style="left:${xOf(n)}px;width:${px()}px"></div>`;
+      if (S.zoom === "day") {
+        bot += `<div class="cell${n === t0 ? " today" : ""}" style="left:${xOf(n)}px;width:${px()}px;padding-left:0;text-align:center">${d.getUTCDate()}</div>`;
+      } else if (wd === 1) {
+        bot += `<div class="cell" style="left:${xOf(n)}px;width:${7 * px()}px">${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}</div>`;
+        bg += `<div class="col" style="left:${xOf(n)}px"></div>`;
+      }
+    }
+  }
+  $("#tlHead").innerHTML = `<div class="hrow top" style="width:${w}px">${top}</div><div class="hrow bot" style="width:${w}px">${bot}</div>`;
+  rows.forEach((t, i) => { bg += `<div class="rowline${t.id === S.sel ? " sel" : ""}" style="top:${i * ROW}px"></div>`; });
+  if (t0 >= a && t0 <= b) bg += `<div class="today" style="left:${xOf(t0) + px() / 2}px" title="Today"></div>`;
+  $("#tlBg").innerHTML = bg;
+
+  // bars
+  const pos = {};
+  $("#tlBars").innerHTML = rows.map((t, i) => {
+    const [s, e] = span(t);
+    const y = i * ROW;
+    const sel = t.id === S.sel ? " sel" : "";
+    const late = !$("#autoSched").checked && isLate(t) ? " late" : "";
+    if (t.milestone) {
+      const x = xOf(s) + px() / 2 - 9;
+      pos[t.id] = { x1: x, x2: x + 18, y: y + ROW / 2, ms: true };
+      return `<div class="bar ms${sel}${late}" data-id="${t.id}" style="left:${x}px;top:${y + 7}px;--c:${t.color}" title="${esc(t.name)} · ${dstr(s)}"><span class="diamond"></span><span class="lbl">${esc(t.name)}</span></div>`;
+    }
+    const x = xOf(s), bw = Math.max((e - s + 1) * px(), 4);
+    pos[t.id] = { x1: x, x2: x + bw, y: y + ROW / 2 };
+    if (t.group) {
+      return `<div class="bar group${sel}" data-id="${t.id}" style="left:${x}px;top:${y + 9}px;width:${bw}px;background:${t.color};color:${t.color}" title="${esc(t.name)}"><span class="lbl">${esc(t.name)}</span></div>`;
+    }
+    const tip = `${t.name}\n${dstr(s)} → ${dstr(e)} (${e - s + 1}d) · ${t.progress}%${t.owner ? " · " + t.owner : ""}`;
+    return `<div class="bar${sel}${late}" data-id="${t.id}" style="left:${x}px;top:${y + 6}px;width:${bw}px;background:${t.color}" title="${esc(tip)}">
+      <div class="fill" style="width:${t.progress}%"></div><div class="h l" data-h="l"></div><div class="h r" data-h="r"></div>
+      <span class="lbl">${esc(t.name)}${t.owner ? ` <span style="color:var(--muted)">· ${esc(t.owner)}</span>` : ""}</span></div>`;
+  }).join("");
+
+  // dependency arrows
+  let svg = `<defs><marker id="arw" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L8,4L0,8z" style="fill:var(--link)"/></marker>
+    <marker id="arwBad" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L8,4L0,8z" style="fill:var(--danger)"/></marker></defs>`;
+  for (const t of rows) for (const d of t.deps) {
+    const A = pos[d], B = pos[t.id]; if (!A || !B) continue;
+    const bad = A.x2 > B.x1 + 1;
+    const x1 = A.x2, y1 = A.y, x2 = B.x1 - 1, y2 = B.y;
+    const midX = Math.max(x1 + 8, Math.min(x2 - 8, x1 + 8));
+    const path = x2 - 16 >= x1
+      ? `M${x1},${y1} H${midX} V${y2} H${x2}`
+      : `M${x1},${y1} h8 V${(y1 + y2) / 2} H${x2 - 10} V${y2} H${x2}`;
+    svg += `<path class="link${bad ? " bad" : ""}" d="${path}" marker-end="url(#${bad ? "arwBad" : "arw"})"/>`;
+  }
+  const links = $("#tlLinks");
+  links.setAttribute("width", w); links.setAttribute("height", h);
+  links.innerHTML = svg;
+}
+
+function scrollToDay(n) {
+  const body = $("#tlBody");
+  body.scrollLeft = Math.max(0, xOf(n) - body.clientWidth / 3);
+}
+function select(id, scroll = false) {
+  S.sel = id;
+  // update highlight in place (re-rendering would break double-click)
+  const rows = visibleTasks();
+  document.querySelectorAll(".grid-row").forEach(r => r.classList.toggle("sel", r.dataset.id === id));
+  document.querySelectorAll("#tlBars .bar").forEach(b => b.classList.toggle("sel", b.dataset.id === id));
+  document.querySelectorAll("#tlBg .rowline").forEach((r, i) => r.classList.toggle("sel", rows[i]?.id === id));
+  if (scroll && id) {
+    const i = visibleTasks().findIndex(t => t.id === id);
+    const body = $("#tlBody");
+    if (i >= 0 && (i * ROW < body.scrollTop || (i + 1) * ROW > body.scrollTop + body.clientHeight)) body.scrollTop = i * ROW - 60;
+  }
+}
+
+// ---------------------------------------------------------------- task ops
+function newTask(milestone = false) {
+  const ref = byId(S.sel);
+  const start = ref ? span(ref)[ref.milestone ? 0 : 1] + (ref.milestone ? 0 : 1) : todayN();
+  const used = new Set(S.project.tasks.map(t => t.color));
+  return {
+    id: uid(), name: milestone ? "New milestone" : "New task",
+    start: dstr(start), end: dstr(start + (milestone ? 0 : 4)), progress: 0,
+    color: milestone ? "#e0a100" : (ref && !ref.group ? ref.color : PALETTE.find(c => !used.has(c)) || PALETTE[0]),
+    deps: [], milestone, group: false, parent: ref ? (ref.group && !ref.collapsed ? ref.id : ref.parent) : null,
+    owner: "", notes: "",
+  };
+}
+function insertAfterSel(t) {
+  const ts = S.project.tasks;
+  const ref = byId(S.sel);
+  let at = ts.length;
+  if (ref) {
+    const block = [ref, ...descendants(ref.id)];
+    at = Math.max(...block.map(x => ts.indexOf(x))) + 1;
+    if (ref.group && !ref.collapsed) at = ts.indexOf(ref) + 1 + descendants(ref.id).length;
+  }
+  ts.splice(at, 0, t);
+}
+function addTask(milestone) {
+  const t = newTask(milestone);
+  openEditor(t, true);
+}
+function deleteTask(id) {
+  const before = snapshot();
+  const kill = new Set([id, ...descendants(id).map(d => d.id)]);
+  S.project.tasks = S.project.tasks.filter(t => !kill.has(t.id));
+  for (const t of S.project.tasks) t.deps = t.deps.filter(d => !kill.has(d));
+  S.sel = null;
+  commit(before);
+}
+function moveBlock(id, dir) {
+  const ts = S.project.tasks, t = byId(id); if (!t) return;
+  const sibs = ts.filter(x => x.parent === t.parent);
+  const si = sibs.indexOf(t), other = sibs[si + dir];
+  if (!other) return;
+  const before = snapshot();
+  const blockOf = x => [x, ...descendants(x.id)].sort((p, q) => ts.indexOf(p) - ts.indexOf(q));
+  const A = blockOf(dir < 0 ? other : t), B = blockOf(dir < 0 ? t : other);
+  const startIdx = ts.indexOf(A[0]);
+  ts.splice(startIdx, A.length + B.length, ...B, ...A);
+  commit(before);
+}
+function indent(id) {
+  const ts = S.project.tasks, t = byId(id); if (!t) return;
+  const sibs = ts.filter(x => x.parent === t.parent);
+  const prev = sibs[sibs.indexOf(t) - 1];
+  if (!prev || prev.milestone) return toast("Nothing above to nest under", true);
+  const before = snapshot();
+  t.parent = prev.id; prev.group = true; prev.collapsed = false;
+  // keep the block directly after the new parent's existing children
+  const block = [t, ...descendants(t.id)].sort((p, q) => ts.indexOf(p) - ts.indexOf(q));
+  for (const b of block) ts.splice(ts.indexOf(b), 1);
+  const tail = [prev, ...descendants(prev.id).filter(d => !block.includes(d))];
+  const at = Math.max(...tail.map(x => ts.indexOf(x))) + 1;
+  ts.splice(at, 0, ...block);
+  commit(before);
+}
+function outdent(id) {
+  const ts = S.project.tasks, t = byId(id); if (!t || !t.parent) return;
+  const before = snapshot();
+  const parent = byId(t.parent);
+  t.parent = parent.parent;
+  // move block after the old parent's whole subtree
+  const block = [t, ...descendants(t.id)].sort((p, q) => ts.indexOf(p) - ts.indexOf(q));
+  for (const b of block) ts.splice(ts.indexOf(b), 1);
+  const sub = [parent, ...descendants(parent.id)];
+  ts.splice(Math.max(...sub.map(x => ts.indexOf(x))) + 1, 0, ...block);
+  if (!children(parent.id).length) parent.group = false;
+  commit(before);
+}
+function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); S.project.tasks = JSON.parse(S.undo.pop()); markDirty(); render(); }
+function redo() { if (!S.redo.length) return; S.undo.push(snapshot()); S.project.tasks = JSON.parse(S.redo.pop()); markDirty(); render(); }
+
+// ---------------------------------------------------------------- editor dialog
+let editing = null, editingIsNew = false;
+function openEditor(t, isNew = false) {
+  editing = t; editingIsNew = isNew;
+  const f = $("#taskForm");
+  $("#taskDlgTitle").textContent = isNew ? (t.milestone ? "New milestone" : "New task") : "Edit task";
+  f.name.value = t.name; f.start.value = t.start; f.end.value = t.end;
+  f.days.value = dnum(t.end) - dnum(t.start) + 1;
+  f.owner.value = t.owner || ""; f.progress.value = t.progress; f.color.value = t.color;
+  f.milestone.checked = !!t.milestone; f.group.checked = !!t.group; f.notes.value = t.notes || "";
+  $("#taskDelete").hidden = isNew;
+  const blocked = new Set([t.id, ...descendants(t.id).map(d => d.id)]);
+  // forbid choosing a task that already depends (directly/indirectly) on this one
+  const dependsOn = (a, b, seen = new Set()) => { if (a === b) return true; if (seen.has(a)) return false; seen.add(a);
+    const x = byId(a); return !!x && x.deps.some(d => dependsOn(d, b, seen)); };
+  const opts = S.project.tasks.filter(o => !blocked.has(o.id) && !dependsOn(o.id, t.id));
+  $("#depList").innerHTML = opts.length ? opts.map(o =>
+    `<label><input type="checkbox" value="${o.id}"${t.deps.includes(o.id) ? " checked" : ""}> ${S.project.tasks.indexOf(o) + 1}. ${esc(o.name)}</label>`).join("")
+    : `<span style="color:var(--muted)">No other tasks yet.</span>`;
+  syncEditorFields();
+  $("#taskDlg").showModal();
+  f.name.select();
+}
+function syncEditorFields() {
+  const f = $("#taskForm");
+  const ms = f.milestone.checked;
+  f.end.disabled = ms; f.days.disabled = ms;
+  if (ms) f.end.value = f.start.value;
+}
+(function wireEditor() {
+  const f = $("#taskForm");
+  f.milestone.addEventListener("change", syncEditorFields);
+  f.start.addEventListener("change", () => {
+    if (!f.start.value) return;
+    const d = Math.max(1, Number(f.days.value) || 1);
+    f.end.value = dstr(dnum(f.start.value) + (f.milestone.checked ? 0 : d - 1));
+  });
+  f.end.addEventListener("change", () => {
+    if (!f.end.value || !f.start.value) return;
+    if (dnum(f.end.value) < dnum(f.start.value)) f.end.value = f.start.value;
+    f.days.value = dnum(f.end.value) - dnum(f.start.value) + 1;
+  });
+  f.days.addEventListener("input", () => {
+    const d = Math.max(1, Math.round(Number(f.days.value) || 1));
+    if (f.start.value) f.end.value = dstr(dnum(f.start.value) + d - 1);
+  });
+  $("#taskDlg").addEventListener("close", () => {
+    const rv = $("#taskDlg").returnValue, t = editing;
+    editing = null;
+    if (!t) return;
+    if (rv === "delete") { if (!editingIsNew) deleteTask(t.id); return; }
+    if (rv !== "ok") return;
+    const before = snapshot();
+    t.name = f.name.value.trim() || "Untitled task";
+    t.start = f.start.value || dstr(todayN());
+    t.milestone = f.milestone.checked;
+    t.end = t.milestone ? t.start : (f.end.value && dnum(f.end.value) >= dnum(t.start) ? f.end.value : t.start);
+    t.owner = f.owner.value.trim();
+    t.progress = clamp(Math.round(Number(f.progress.value) || 0), 0, 100);
+    t.color = f.color.value;
+    t.group = f.group.checked && !t.milestone;
+    t.notes = f.notes.value;
+    t.deps = [...$("#depList").querySelectorAll("input:checked")].map(i => i.value);
+    if (editingIsNew) insertAfterSel(t);
+    S.sel = t.id;
+    commit(before);
+  });
+})();
+
+// ---------------------------------------------------------------- dragging bars
+let drag = null;
+$("#tlBars").addEventListener("pointerdown", e => {
+  const bar = e.target.closest(".bar"); if (!bar || e.button !== 0) return;
+  const t = byId(bar.dataset.id); if (!t) return;
+  if (S.sel !== t.id) select(t.id);
+  if (t.group) return;
+  e.preventDefault();
+  drag = { t, mode: e.target.dataset.h || "move", x0: e.clientX, s0: dnum(t.start), e0: dnum(t.end), before: snapshot(), moved: false, bar };
+  bar.setPointerCapture(e.pointerId);
+  document.body.classList.add("dragging");
+});
+$("#tlBars").addEventListener("pointermove", e => {
+  if (!drag) return;
+  const dd = Math.round((e.clientX - drag.x0) / px());
+  const { t, mode, s0, e0 } = drag;
+  if (dd !== 0) drag.moved = true;
+  if (mode === "move" || t.milestone) { t.start = dstr(s0 + dd); t.end = dstr(e0 + dd); }
+  else if (mode === "l") { t.start = dstr(Math.min(s0 + dd, e0)); }
+  else if (mode === "r") { t.end = dstr(Math.max(e0 + dd, s0)); }
+  const [s, en] = span(t);
+  drag.bar.style.left = (t.milestone ? xOf(s) + px() / 2 - 9 : xOf(s)) + "px";
+  if (!t.milestone) drag.bar.style.width = (en - s + 1) * px() + "px";
+  setStatus(`${t.name}: ${dstr(s)} → ${dstr(en)} (${en - s + 1} days)`);
+});
+function endDrag() {
+  if (!drag) return;
+  const d = drag; drag = null;
+  document.body.classList.remove("dragging");
+  if (d.moved) { commit(d.before); showPaths(); }
+}
+$("#tlBars").addEventListener("pointerup", endDrag);
+$("#tlBars").addEventListener("pointercancel", endDrag);
+$("#tlBars").addEventListener("dblclick", e => {
+  const bar = e.target.closest(".bar"); if (bar) openEditor(byId(bar.dataset.id));
+});
+$("#tlCanvas").addEventListener("click", e => {
+  if (e.target.closest(".bar")) return;
+  const rect = $("#tlCanvas").getBoundingClientRect();
+  const t = visibleTasks()[Math.floor((e.clientY - rect.top) / ROW)];
+  select(t ? t.id : null);
+});
+
+// ---------------------------------------------------------------- grid events
+$("#gridBody").addEventListener("click", e => {
+  const tw = e.target.closest("[data-twist]");
+  if (tw && tw.dataset.twist) { const t = byId(tw.dataset.twist); t.collapsed = !t.collapsed; markDirty(); render(); return; }
+  const row = e.target.closest(".grid-row");
+  select(row ? row.dataset.id : null);
+});
+$("#gridBody").addEventListener("dblclick", e => {
+  const row = e.target.closest(".grid-row"); if (row) openEditor(byId(row.dataset.id));
+});
+
+// scroll sync
+const gb = $("#gridBody"), tb = $("#tlBody");
+let syncing = false;
+tb.addEventListener("scroll", () => {
+  $("#tlHead").scrollLeft = tb.scrollLeft;
+  if (!syncing) { syncing = true; gb.scrollTop = tb.scrollTop; requestAnimationFrame(() => (syncing = false)); }
+});
+gb.addEventListener("scroll", () => {
+  if (!syncing) { syncing = true; tb.scrollTop = gb.scrollTop; requestAnimationFrame(() => (syncing = false)); }
+});
+
+// splitter
+$("#splitter").addEventListener("pointerdown", e => {
+  const grid = $("#grid"), x0 = e.clientX, w0 = grid.offsetWidth;
+  const mv = ev => (grid.style.width = clamp(w0 + ev.clientX - x0, 260, window.innerWidth - 300) + "px");
+  const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up);
+    store.setPrefs({ gridWidth: grid.offsetWidth }).catch(() => {}); };
+  addEventListener("pointermove", mv); addEventListener("pointerup", up);
+});
+
+// ---------------------------------------------------------------- files
+const BROWSER = store.mode === "browser";
+const prefs = p => store.setPrefs(p).then(r => { if (S.info) S.info.preferences = r; }).catch(() => {});
+
+function showPaths() {
+  if (!S.info) return;
+  if (BROWSER && S.info.folder.state !== "connected") {
+    setStatus(S.saved ? `Saved on this computer (in this browser)` : `Charts save on this computer, in this browser`);
+    return;
+  }
+  const sep = S.info.data_dir?.includes("\\") ? "\\" : "/";
+  setStatus(S.saved ? `Saved locally: ${S.info.paths.projects}${sep}${S.project.name}.ghant.json`
+                    : `Charts save to: ${S.info.paths.projects}`);
+}
+function whereText() {
+  return BROWSER && S.info.folder.state !== "connected"
+    ? "Saved on this computer, in this browser's private storage."
+    : `Saved to your local folder:\n<code>${esc(S.info.paths.projects)}</code>`;
+}
+
+function ask(title, body, { input = null, ok = "OK", cancel = "Cancel" } = {}) {
+  return new Promise(res => {
+    const d = $("#msgDlg");
+    $("#msgTitle").textContent = title;
+    $("#msgBody").innerHTML = body;
+    const inp = $("#msgInput");
+    inp.hidden = input === null; inp.value = input ?? "";
+    $("#msgOk").textContent = ok;
+    $("#msgCancel").textContent = cancel; $("#msgCancel").hidden = cancel === null;
+    d.returnValue = "";
+    d.onclose = () => res(d.returnValue === "ok" ? (input === null ? true : inp.value.trim()) : null);
+    d.showModal();
+    if (input !== null) inp.select();
+  });
+}
+async function confirmDiscard() {
+  if (!S.dirty) return true;
+  if (S.saved) { await save(false, true); return true; }
+  return !!(await ask("Discard changes?", "This chart hasn't been saved yet. Continue without saving?", { ok: "Discard" }));
+}
+async function save(saveAs = false, quiet = false) {
+  clearTimeout(autosaveTimer);
+  let name = S.project.name;
+  if (!name || saveAs || !S.saved) {
+    name = await ask(saveAs ? "Save as" : "Save chart", whereText(), { input: name || "My project", ok: "Save" });
+    if (!name) return false;
+    const exists = (await store.list()).projects.some(p => p.name.toLowerCase() === store.safeName(name).toLowerCase());
+    if (exists && (saveAs || !S.saved || name !== S.project.name)) {
+      if (!(await ask("Replace?", `A chart named “${esc(name)}” already exists. Replace it?\n(The old version is kept in backups.)`, { ok: "Replace" }))) return false;
+    }
+  }
+  try {
+    const r = await store.save(name, { ...S.project, name, zoom: S.zoom });
+    S.project.name = r.name; S.saved = true; S.dirty = false;
+    updateTitle(); showPaths();
+    if (!quiet) toast("Saved");
+    return true;
+  } catch (err) { toast("Save failed: " + err.message, true); return false; }
+}
+async function loadProject(name, fromTemplate = false) {
+  const data = fromTemplate ? await store.loadTemplate(name) : await store.load(name);
+  S.project = normalize(data);
+  S.saved = !fromTemplate; S.dirty = fromTemplate; S.sel = null; S.undo = []; S.redo = [];
+  if (fromTemplate) S.project.name = null;
+  if (data.zoom && ZOOM[data.zoom]) S.zoom = data.zoom;
+  render(); showPaths();
+  scrollToDay(S.project.tasks.length ? Math.min(...S.project.tasks.map(t => span(t)[0])) : todayN());
+}
+async function openDialog() {
+  const { projects, templates } = await store.list();
+  $("#openList").innerHTML = projects.length ? projects.map(p =>
+    `<button type="button" data-open="${esc(p.name)}"><span>${esc(p.name)}</span><small>${String(p.modified).replace("T", " ")}</small></button>`).join("")
+    : `<div class="empty">No saved charts yet.</div>`;
+  $("#tplList").innerHTML = templates.map(t => `<button type="button" data-tpl="${esc(t)}"><span>${esc(t)}</span><small>template</small></button>`).join("")
+    + `<button type="button" data-blank="1"><span>Blank chart</span><small>empty</small></button>`;
+  $("#openDlg").showModal();
+}
+$("#openDlg").addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b || b.value === "cancel") return;
+  if (!(b.dataset.open || b.dataset.tpl || b.dataset.blank)) return;
+  $("#openDlg").close();
+  if (!(await confirmDiscard())) return;
+  try {
+    if (b.dataset.open) await loadProject(b.dataset.open);
+    else if (b.dataset.tpl) await loadProject(b.dataset.tpl, true);
+    else newChart();
+  } catch (err) { toast("Couldn't open: " + err.message, true); }
+});
+function newChart() {
+  S.project = { name: null, tasks: [] }; S.saved = false; S.dirty = false; S.sel = null; S.undo = []; S.redo = [];
+  render(); showPaths(); scrollToDay(todayN());
+}
+
+function toCSV() {
+  const q = v => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const idx = id => S.project.tasks.findIndex(t => t.id === id) + 1;
+  const rows = [["#", "Name", "Owner", "Start", "End", "Days", "Progress %", "Milestone", "Group", "Parent #", "Depends on #", "Notes"]];
+  S.project.tasks.forEach((t, i) => {
+    const [s, e] = span(t);
+    rows.push([i + 1, t.name, t.owner, dstr(s), dstr(e), e - s + 1, t.group ? groupProgress(t) : t.progress,
+      t.milestone ? "yes" : "", t.group ? "yes" : "", t.parent ? idx(t.parent) : "", t.deps.map(idx).join(" "), t.notes]);
+  });
+  return rows.map(r => r.map(q).join(",")).join("\r\n");
+}
+async function exportAs(fmt) {
+  const content = fmt === "csv" ? toCSV() : JSON.stringify({ ...S.project, name: S.project.name || "Untitled" }, null, 2);
+  try {
+    const r = await store.exportFile(S.project.name || "Untitled", fmt, content);
+    if (r.downloaded) return toast(`Downloaded ${r.downloaded}`);
+    if (BROWSER) return ask("Exported", `Saved to:\n<code>${esc(r.path)}</code>`, { cancel: null });
+    await ask("Exported", `Saved to:\n<code>${esc(r.path)}</code>`, { ok: "Open folder", cancel: "Close" })
+      && store.openFolder("exports");
+  } catch (err) { toast("Export failed: " + err.message, true); }
+}
+$("#importFile").addEventListener("change", async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f || !(await confirmDiscard())) return;
+  try {
+    const data = JSON.parse(await f.text());
+    if (!Array.isArray(data.tasks)) throw new Error("no 'tasks' list in file");
+    S.project = normalize(data);
+    S.project.name = null; S.saved = false; S.dirty = true; S.undo = []; S.redo = []; S.sel = null;
+    render(); toast(`Imported ${S.project.tasks.length} tasks — click Save to keep it`);
+  } catch (err) { toast("Import failed: " + err.message, true); }
+});
+
+// ---------------------------------------------------------------- local folder (web version)
+function updateFolderBar() {
+  const bar = $("#folderBar");
+  if (!BROWSER) { bar.hidden = true; return; }
+  const f = S.info.folder, p = S.info.preferences || {};
+  $("#folderMenu").hidden = !f.supported;
+  if (f.state === "needs-permission") {
+    $("#folderText").innerHTML = `Ghant needs your OK to keep using your folder <b>${esc(f.name)}</b> on this computer.`;
+    $("#folderGo").textContent = "Allow"; $("#folderLater").hidden = true; bar.hidden = false;
+  } else if (f.state === "none" && f.supported && !p.folderPromptDismissed) {
+    $("#folderText").innerHTML = `Choose a folder on your computer for your charts, for example <b>Documents\\Ghant</b>. ` +
+      `Your charts stay on this computer. Nothing is uploaded.`;
+    $("#folderGo").textContent = "Choose folder…"; $("#folderLater").hidden = false; bar.hidden = false;
+  } else bar.hidden = true;
+}
+async function chooseFolder() {
+  try {
+    const r = S.info.folder.state === "needs-permission" ? await store.reconnectFolder() : await store.connectFolder();
+    S.info = { ...S.info, ...r };
+    updateFolderBar();
+    if (S.saved) await save(false, true);   // the open chart now lives in the folder too
+    else if (!S.dirty && S.info.recent?.[0]) {  // e.g. after "Allow": reopen the last chart
+      try { await loadProject(S.info.recent[0]); } catch { /* not in this folder */ }
+    }
+    showPaths();
+    toast(`Saving to “${r.folder.name}”${r.moved ? ` (copied ${r.moved} chart${r.moved > 1 ? "s" : ""} in)` : ""}`);
+  } catch (err) {
+    if (err.name !== "AbortError") toast(err.message, true);
+  }
+}
+$("#folderGo").addEventListener("click", chooseFolder);
+$("#folderLater").addEventListener("click", () => { prefs({ folderPromptDismissed: true }); $("#folderBar").hidden = true; });
+
+// "Install" (desktop icon) for the web version in Chrome / Edge
+let installEvt = null;
+addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; $("#installBtn").hidden = false; });
+addEventListener("appinstalled", () => { $("#installBtn").hidden = true; toast("Ghant installed — open it from your desktop or Start menu"); });
+
+// ---------------------------------------------------------------- toolbar
+const actions = {
+  new: async () => { if (await confirmDiscard()) newChart(); },
+  open: openDialog,
+  save: () => save(false),
+  saveas: () => save(true),
+  add: () => addTask(false),
+  addms: () => addTask(true),
+  indent: () => S.sel && indent(S.sel),
+  outdent: () => S.sel && outdent(S.sel),
+  up: () => S.sel && moveBlock(S.sel, -1),
+  down: () => S.sel && moveBlock(S.sel, 1),
+  undo, redo,
+  today: () => scrollToDay(todayN()),
+  "export-csv": () => exportAs("csv"),
+  "export-json": () => exportAs("json"),
+  import: () => $("#importFile").click(),
+  print: () => window.print(),
+  folder: () => (BROWSER ? chooseFolder() : store.openFolder("projects")),
+  install: async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; $("#installBtn").hidden = true; },
+  rename: async () => {
+    if (!S.saved) return save(true);
+    const n = await ask("Rename chart", "", { input: S.project.name, ok: "Rename" });
+    if (!n || n === S.project.name) return;
+    try { S.project.name = await store.rename(S.project.name, n); updateTitle(); showPaths(); toast("Renamed"); }
+    catch (err) { toast(err.message, true); }
+  },
+  "delete-chart": async () => {
+    if (!S.saved) return toast("This chart isn't saved, nothing to delete");
+    if (!(await ask("Delete chart?", `Delete “${esc(S.project.name)}”?\nA copy stays in the backups.`, { ok: "Delete" }))) return;
+    await store.del(S.project.name); newChart(); toast("Deleted");
+  },
+  about: () => {
+    const p = S.info.paths, f = S.info.folder;
+    if (BROWSER && f.state !== "connected") {
+      return ask("Where are my files?", `Your charts are stored <b>only on this computer</b>, in this browser's private storage. Nothing is uploaded, and this page isn't allowed to send data anywhere.\n\n` +
+        (f.supported ? `To keep them as real files instead, for example in Documents\\Ghant, choose a folder.`
+                     : `This browser can't save to a folder. Use <b>Export JSON</b> to keep a file copy, or open Ghant in Chrome or Edge to save charts in a folder.`),
+        f.supported ? { ok: "Choose folder…", cancel: "Close" } : { cancel: null }).then(ok => ok && f.supported && chooseFolder());
+    }
+    ask("Where are my files?", `Everything is stored <b>only on this computer</b>. Nothing is uploaded.\n\n` +
+      `Charts:     <code>${esc(p.projects)}</code>\nBackups:    <code>${esc(p.backups)}</code>\n` +
+      `Exports:    <code>${esc(p.exports)}</code>\nTemplates:  <code>${esc(p.templates)}</code>\n` +
+      `Settings:   <code>${esc(S.info.settings_file)}</code>\n\nThese folders are created automatically each time Ghant starts.` +
+      (BROWSER ? "" : `\nTo use a different folder, edit "data_dir" in settings.json.`),
+      BROWSER ? { ok: "Change folder…", cancel: "Close" } : { ok: "Open folder", cancel: "Close" })
+      .then(ok => ok && (BROWSER ? store.forgetFolder().then(() => chooseFolder()) : store.openFolder("projects")));
+  },
+  quit: async () => {
+    if (S.dirty && !(await confirmDiscard())) return;
+    if (S.dirty && S.saved) await save(false, true);
+    quitting = true;
+    await store.quit().catch(() => {});
+    document.body.innerHTML = `<div style="margin:auto;text-align:center;color:#6b7385"><h2>Ghant closed</h2>You can close this tab.</div>`;
+  },
+  theme: () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark", true),
+  menu: () => { const m = $(".menu-list"); m.hidden = !m.hidden; },
+};
+let quitting = false;
+function setTheme(theme, persist) {
+  document.documentElement.dataset.theme = theme;
+  const b = $("#themeBtn");
+  b.textContent = theme === "dark" ? "☀" : "☾";
+  b.title = (theme === "dark" ? "Light mode" : "Dark mode") + " (Ctrl+Shift+D)";
+  if (persist) {
+    prefs({ theme });
+    try { localStorage.setItem("ghant.theme", theme); } catch { /* ignore */ }
+  }
+}
+setTheme(document.documentElement.dataset.theme, false);
+// until the user picks a theme, follow the OS light/dark setting live
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", e => {
+  if (!["light", "dark"].includes(S.info?.preferences?.theme)) setTheme(e.matches ? "dark" : "light", false);
+});
+document.addEventListener("click", e => {
+  const b = e.target.closest("button[data-act], button[data-zoom]");
+  if (!e.target.closest(".menu")) $(".menu-list").hidden = true;
+  if (!b) return;
+  if (b.closest(".menu-list")) $(".menu-list").hidden = true;
+  if (b.dataset.zoom) {
+    const mid = range[0] + ($("#tlBody").scrollLeft + $("#tlBody").clientWidth / 2) / px();
+    S.zoom = b.dataset.zoom; render();
+    $("#tlBody").scrollLeft = xOf(mid) - $("#tlBody").clientWidth / 2;
+    prefs({ zoom: S.zoom });
+    return;
+  }
+  actions[b.dataset.act]?.();
+});
+$("#autoSched").addEventListener("change", e => {
+  prefs({ autoSchedule: e.target.checked });
+  if (e.target.checked) commit(snapshot()); else render();
+});
+
+document.addEventListener("keydown", e => {
+  if (document.querySelector("dialog[open]")) return;
+  if (["INPUT", "TEXTAREA"].includes(e.target.tagName)) return;
+  const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (mod && e.shiftKey && k === "d") { e.preventDefault(); actions.theme(); }
+  else if (mod && k === "s") { e.preventDefault(); save(e.shiftKey); }
+  else if (mod && k === "o") { e.preventDefault(); openDialog(); }
+  else if (mod && k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+  else if (mod && (k === "y" || (k === "z" && e.shiftKey))) { e.preventDefault(); redo(); }
+  else if (mod && e.altKey && k === "n") { e.preventDefault(); actions.new(); }
+  else if (e.key === "Insert" || (!mod && k === "n")) { e.preventDefault(); addTask(false); }
+  else if (!mod && k === "m") { e.preventDefault(); addTask(true); }
+  else if (!S.sel) return;
+  else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deleteTask(S.sel); }
+  else if (e.key === "Enter" || e.key === "F2") { e.preventDefault(); openEditor(byId(S.sel)); }
+  else if (e.key === "Tab") { e.preventDefault(); e.shiftKey ? outdent(S.sel) : indent(S.sel); }
+  else if (e.altKey && e.key === "ArrowUp") { e.preventDefault(); moveBlock(S.sel, -1); }
+  else if (e.altKey && e.key === "ArrowDown") { e.preventDefault(); moveBlock(S.sel, 1); }
+  else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+    e.preventDefault();
+    const v = visibleTasks(), i = v.findIndex(t => t.id === S.sel);
+    const n = v[clamp(i + (e.key === "ArrowUp" ? -1 : 1), 0, v.length - 1)];
+    if (n) select(n.id, true);
+  }
+  else if (e.key === "Escape") select(null);
+});
+
+// ---------------------------------------------------------------- lifecycle
+if (!BROWSER) {
+  setInterval(() => { if (!quitting) store.heartbeat().catch(() => setStatus("⚠ Lost connection to Ghant — relaunch it from your desktop icon")); }, 15000);
+  addEventListener("pagehide", () => { if (!quitting) store.bye(); });
+} else {
+  // the web version: no Quit, works offline once loaded
+  $('[data-act="quit"]').hidden = true; $('[data-act="quit"]').previousElementSibling.hidden = true;
+  $('[data-act="folder"]').textContent = "Choose save folder…";
+  if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+addEventListener("beforeunload", e => { if (S.dirty && !quitting) { if (S.saved) save(false, true); else { e.preventDefault(); e.returnValue = ""; } } });
+
+(async function start() {
+  try {
+    if (!BROWSER) store.heartbeat().catch(() => {});
+    S.info = await store.init();
+    const prefsNow = S.info.preferences || {};
+    if (ZOOM[prefsNow.zoom]) S.zoom = prefsNow.zoom;
+    if (prefsNow.gridWidth) $("#grid").style.width = prefsNow.gridWidth + "px";
+    if (prefsNow.autoSchedule === false) $("#autoSched").checked = false;
+    if (["light", "dark"].includes(prefsNow.theme)) setTheme(prefsNow.theme, false);
+    updateFolderBar();
+    const recent = S.info.recent?.[0];
+    if (recent) {
+      try { await loadProject(recent); return; } catch { /* fall through */ }
+    }
+    const { templates } = await store.list();
+    if (templates.includes("Sample Project")) { await loadProject("Sample Project", true); S.dirty = false; updateTitle(); }
+    else newChart();
+    showPaths();
+  } catch (err) {
+    toast("Couldn't start: " + err.message, true);
+  }
+})();
+})();

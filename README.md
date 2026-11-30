@@ -1,2 +1,103 @@
-# ghant
-Ghant: Gantt charts that stay on your computer
+# Ghant
+
+A simple, fast Gantt chart app. Use it in your browser or install it on your computer. Your charts are **saved only on your machine**. Nothing gets uploaded, there's no account, and it never makes a network request.
+
+<img src="web/icon.svg" width="64" alt="Ghant icon">
+
+## Use it in your browser (nothing to install)
+
+**Open: https://blastpheem.github.io/ghant/**
+
+Anyone with the link can use Ghant right away. **Every chart someone makes stays on their own computer:**
+
+* **Chrome / Edge:** on first use, click **Choose folder…** and pick a folder, for example `Documents\Ghant`.
+  Ghant creates `projects/`, `backups/`, `exports/` and `templates/` inside it, and checks they're there every time it starts.
+  After a browser restart, Chrome may ask you to click **Allow** once to keep using the folder.
+* **Firefox / Safari:** charts are kept in the browser's private storage on that computer. Use **More → Export JSON** to keep a file copy.
+* The page has a security rule (Content-Security-Policy) that only lets it talk to the site it came from. It can't send your charts to any server.
+* **Desktop icon:** in Chrome or Edge, click **Install app** in the toolbar, or use the install icon in the address bar. Ghant then opens from your desktop or Start menu like a normal app, and works offline.
+
+> GitHub Pages hosts the app's code only. Your charts are never on GitHub.
+
+## Or install the desktop version (runs fully offline with Python)
+
+
+> **If this repo is private,** the one-line installers below won't work. Instead, either
+> `git clone https://github.com/Blastpheem/ghant.git` (Git asks you to sign in to GitHub), or on GitHub choose **Code → Download ZIP** and unzip it.
+> Then double-click the installer for your system, as described below.
+
+You need **Python 3.9 or newer** (free from python.org). The Windows installer can install it for you.
+
+### Windows
+**Option A: no git needed.** Paste this into PowerShell:
+```powershell
+irm https://raw.githubusercontent.com/Blastpheem/ghant/main/install/get-ghant.ps1 | iex
+```
+**Option B:** Download or clone this repo, then double-click **`INSTALL-Windows.bat`**.
+
+Either way you get a **Ghant** icon on your desktop and in the Start menu.
+
+### macOS
+```bash
+curl -fsSL https://raw.githubusercontent.com/Blastpheem/ghant/main/install/get-ghant.sh | bash
+```
+Or clone the repo and double-click **`INSTALL-macOS.command`**. The first time, macOS may ask you to right-click → Open. This puts **Ghant.app** on your Desktop.
+
+### Linux
+```bash
+curl -fsSL https://raw.githubusercontent.com/Blastpheem/ghant/main/install/get-ghant.sh | bash
+# or, from a clone:  bash install-linux.sh
+```
+
+**Updating:** run the same one-liner again, or `git pull` in your clone. Updating never touches your charts.
+
+## Where your files are saved
+
+Every time Ghant starts, it checks that these local folders exist and creates any that are missing:
+
+```
+Documents/Ghant/          (or ~/Ghant if you have no Documents folder)
+├── projects/             your charts  →  <name>.ghant.json
+├── backups/              last 20 versions of each chart, made automatically on save
+├── exports/              CSV / JSON exports
+├── templates/            starter charts (a sample is included)
+└── settings.json         folder paths, recently opened charts, preferences
+```
+
+* To use a different local folder, change `"data_dir"` in `settings.json`, or set the `GHANT_HOME` environment variable.
+* In the app, **More → Where are my files?** shows the exact paths and opens the folder.
+* The app code (this repo) and your data are kept separate. Reinstalling or updating the app leaves your charts alone.
+
+## Using it
+
+| Action | How |
+|---|---|
+| Add task / milestone | **+ Task**, **+ Milestone**, or the `N` / `M` keys |
+| Edit | Double-click a row or a bar, or press `Enter` |
+| Move / change dates | Drag a bar. Drag its left or right edge to resize |
+| Sub-tasks | `Tab` nests a task under the one above it, `Shift+Tab` moves it back out. Group bars span their sub-tasks automatically |
+| Dependencies | In the edit dialog, under **Depends on** |
+| Auto-schedule | When it's on, moving a task pushes everything that depends on it later. When it's off, conflicts show in red |
+| Reorder | `Alt+↑` / `Alt+↓` |
+| Zoom | Day / Week / Month, plus **Today** |
+| Dark mode | The ☾ / ☀ button in the toolbar, or `Ctrl+Shift+D`. Your choice is remembered in `settings.json`. Until you pick one, Ghant follows your computer's light/dark setting |
+| Undo / Redo | `Ctrl+Z` / `Ctrl+Y` |
+| Save | `Ctrl+S`. After the first save, changes autosave |
+| Export | **More → Export CSV / JSON** (saved to `exports/`), **Print / PDF** |
+
+On launch, Ghant reopens the chart you used last. Launching it a second time just brings the existing window back. When you close the browser tab, Ghant shuts itself down.
+
+## How it works
+
+* `ghant.pyw`: the entry point the desktop shortcut runs (on Windows it runs with no console window)
+* `ghant/storage.py`: creates the local folders and handles save, load, backup and export
+* `ghant/server.py`: a small web server that listens on `127.0.0.1` only and needs a random token for every launch
+* `web/`: the chart editor (plain HTML, CSS and JS, no dependencies). `store.js` saves either through the desktop server or straight to a folder on your computer from the browser
+* `index.html`: sends GitHub Pages visitors to `web/`
+* `ghant/icons.py`: the app icons stored as text (the installers write them to `assets/`)
+* `install/`: installers for each OS, plus the one-line download scripts
+
+It only uses the Python standard library, so there's nothing to `pip install`.
+
+Run the tests: `python -m unittest discover -s tests`
+Run without a shortcut: `python ghant.pyw` (options: `--port 9000`, `--stay-open`, `--no-browser`)
