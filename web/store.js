@@ -35,15 +35,19 @@ function sampleProject() {
     return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
   const T = (id, name, s, e, progress, color, deps, extra = {}) =>
     ({ id, name, start: d(s), end: d(e), progress, color, deps, parent: null, owner: "", func: "", status: "On Track", risk: "", ...extra });
-  return { name: "Sample Project", schema: 1, tasks: [
-    T("t1", "Planning", 0, 4, 100, "#4f7cff", [], { group: true, func: "PMO" }),
-    T("t2", "Gather requirements", 0, 2, 100, "#4f7cff", [], { parent: "t1", owner: "Alex", func: "Product", status: "Complete" }),
-    T("t3", "Scope sign-off", 4, 4, 100, "#e0a100", ["t2"], { milestone: true, parent: "t1", owner: "Alex", func: "Product", status: "Complete" }),
-    T("t4", "Build", 7, 18, 35, "#16a37f", [], { group: true, func: "Engineering" }),
-    T("t5", "Design", 7, 10, 80, "#16a37f", ["t3"], { parent: "t4", owner: "Sam", func: "Design", status: "On Track" }),
-    T("t6", "Implementation", 11, 18, 20, "#16a37f", ["t5"], { parent: "t4", owner: "Jo", func: "Engineering", status: "Off Track", risk: "Waiting on API access from the vendor" }),
-    T("t7", "Testing", 19, 23, 0, "#d9485f", ["t6"], { owner: "Alex", func: "QA", status: "On Track" }),
-    T("t8", "Launch", 25, 25, 0, "#e0a100", ["t7"], { milestone: true, owner: "Alex", func: "PMO", status: "On Track" }),
+  return { name: "Sample Project", schema: 1,
+    header: { projectName: "Sample Project: website launch", sku: "WEB-2026-01", launchDate: d(25), lastUpdate: localIso(t).slice(0, 10),
+      description: "Example project. Replace these details with your own, or click New to start a blank project.",
+      channels: ["Direct-to-consumer website", "Amazon"] },
+    tasks: [
+    T("t1", "Planning", 0, 4, 100, "#4f7cff", [], { group: true, func: "PMO", gate: "R0" }),
+    T("t2", "Gather requirements", 0, 2, 100, "#4f7cff", [], { parent: "t1", owner: "Alex", func: "Product", status: "Complete", gate: "R0" }),
+    T("t3", "Scope sign-off", 4, 4, 100, "#e0a100", ["t2"], { milestone: true, parent: "t1", owner: "Alex", func: "Product", status: "Complete", gate: "R1" }),
+    T("t4", "Build", 7, 18, 35, "#16a37f", [], { group: true, func: "Engineering", gate: "D1" }),
+    T("t5", "Design", 7, 10, 80, "#16a37f", ["t3"], { parent: "t4", owner: "Sam", func: "Design", status: "On Track", gate: "D1" }),
+    T("t6", "Implementation", 11, 18, 20, "#16a37f", ["t5"], { parent: "t4", owner: "Jo", func: "Engineering", status: "Off Track", risk: "Waiting on API access from the vendor", gate: "D2" }),
+    T("t7", "Testing", 19, 23, 0, "#d9485f", ["t6"], { owner: "Alex", func: "QA", status: "On Track", gate: "D3" }),
+    T("t8", "Launch", 25, 25, 0, "#e0a100", ["t7"], { milestone: true, owner: "Alex", func: "PMO", status: "On Track", gate: "Post-Launch" }),
   ] };
 }
 

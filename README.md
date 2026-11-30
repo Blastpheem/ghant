@@ -74,9 +74,11 @@ Documents/Ghant/          (or ~/Ghant if you have no Documents folder)
 
 | Action | How |
 |---|---|
+| Project header | Every project has a header panel above the chart with **Project Name**, **SKU**, **Launch Date**, **Confirmed Channels** (type a channel and press Enter) and **Description**. **Last Update** stamps today's date automatically whenever the chart changes, and you can also set it yourself. The launch date shows as a dashed 🚀 line on the timeline. Click ▾ to fold the panel to a one-line summary. The header is included in Excel (a **Project** sheet), printouts and CSV exports |
+| Owner tabs | Tabs along the bottom: **All tasks**, one per owner, and **Unassigned**, each with a task count (a red dot means that person has Off Track work). Click a name for that person's tasks, with their phases shown greyed for context, plus a snapshot: open, off track, past due, risks, next finish. New tasks added on a person's tab are assigned to them. **Print** on their tab offers a personal snapshot |
 | Add task / milestone | **+ Task**, **+ Milestone**, or the `N` / `M` keys |
 | Edit | Double-click a row or a bar, or press `Enter` |
-| Task details | Each task has **Owner** (name), **Function** (team), **Status** (On Track, Off Track, Complete, Not Required) and a **Risk / Blocker** box. Groups roll up status from their sub-tasks: any Off Track makes the group Off Track, and all Complete makes it Complete. Tasks with a risk show ⚠. Off Track bars get a red outline, Not Required bars are faded and left out of progress |
+| Task details | Each task has a **Stage Gate** (R0, R1, R2, R3, D1, D2, D3, Post-Launch; shown in the first column), **Owner** (name), **Function** (team), **Status** (On Track, Off Track, Complete, Not Required) and a **Risk / Blocker** box. Groups roll up status from their sub-tasks: any Off Track makes the group Off Track, and all Complete makes it Complete. Tasks with a risk show ⚠. Off Track bars get a red outline, Not Required bars are faded and left out of progress |
 | Move / change dates | Drag a bar. Drag its left or right edge to resize |
 | Sub-tasks | `Tab` nests a task under the one above it, `Shift+Tab` moves it back out. Group bars span their sub-tasks automatically |
 | Dependencies | In the task window, under **Dependencies** |

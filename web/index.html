@@ -92,10 +92,29 @@
   <button id="folderLater">Not now (keep in this browser)</button>
 </div>
 
+<section class="proj" id="proj" aria-label="Project details">
+  <div class="proj-top">
+    <button type="button" class="proj-toggle" id="projToggle" aria-expanded="true" aria-controls="projBody" title="Show or hide project details">▾</button>
+    <div class="proj-summary" id="projSummary"></div>
+  </div>
+  <div class="proj-body" id="projBody">
+    <label class="f-name">Project Name <input id="hProjectName" data-h="projectName" autocomplete="off" placeholder="e.g. Spring 2027 blender launch"></label>
+    <label class="f-sku">SKU <input data-h="sku" autocomplete="off" placeholder="e.g. BL-4400-US"></label>
+    <label class="f-launch">Launch Date <input type="date" data-h="launchDate"></label>
+    <label class="f-upd">Last Update <input type="date" id="hLastUpdate" data-h="lastUpdate" title="Set automatically to today whenever the chart changes. You can also set it yourself."></label>
+    <div class="f-chan">
+      <span class="flabel">Confirmed Channels</span>
+      <div class="chan-box"><span id="chanChips" class="chips"></span><input id="chanInput" list="chanList" autocomplete="off" placeholder="Type a channel, press Enter"></div>
+      <datalist id="chanList"></datalist>
+    </div>
+    <label class="f-desc">Description <textarea data-h="description" rows="2" placeholder="What is launching, for whom, and what success looks like"></textarea></label>
+  </div>
+</section>
+
 <main class="split">
   <section class="grid" id="grid">
     <div class="grid-head">
-      <div class="c-id">#</div><div class="c-name">Task</div><div class="c-owner">Owner</div><div class="c-func">Function</div><div class="c-status">Status</div>
+      <div class="c-gate">Stage Gate</div><div class="c-id">#</div><div class="c-name">Task</div><div class="c-owner">Owner</div><div class="c-func">Function</div><div class="c-status">Status</div>
       <div class="c-date">Start</div><div class="c-date">End</div><div class="c-dur">Days</div><div class="c-pct">%</div>
     </div>
     <div class="grid-body" id="gridBody"></div>
@@ -112,6 +131,10 @@
     </div>
   </section>
 </main>
+<nav class="owner-tabs" id="ownerTabs" aria-label="Tasks by owner">
+  <div class="otabs" id="ownerTabsList" role="tablist"></div>
+  <div class="osnap" id="ownerSnap"></div>
+</nav>
 
 <!-- task editor -->
 <dialog id="taskDlg">
@@ -133,6 +156,11 @@
     </div>
     <p id="statusNote" class="note" hidden>A group's status is worked out from its sub-tasks.</p>
     <div class="row">
+      <label>Stage Gate
+        <select name="gate">
+          <option value="">—</option><option>R0</option><option>R1</option><option>R2</option><option>R3</option>
+          <option>D1</option><option>D2</option><option>D3</option><option>Post-Launch</option>
+        </select></label>
       <label>Progress % <input type="number" name="progress" min="0" max="100" step="5"></label>
       <div class="color-field">
         <span class="flabel" id="colorLabel">Color</span>
@@ -229,6 +257,7 @@
     </div>
     <label class="check"><input type="checkbox" name="chart" checked> Timeline chart (whole project, fitted to the page)</label>
     <label class="check"><input type="checkbox" name="table" checked> Task list table</label>
+    <label class="check" id="printMine" hidden><input type="checkbox" name="mine" checked> Only <span id="printMineName"></span> (personal snapshot)</label>
     <p class="note">Tip: to make a PDF, choose <b>Save as PDF</b> (or <b>Microsoft Print to PDF</b>) as the printer.</p>
     <menu><span class="spacer"></span><button value="cancel" formnovalidate>Cancel</button><button value="print" class="primary">Print…</button></menu>
   </form>

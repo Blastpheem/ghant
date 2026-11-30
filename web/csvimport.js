@@ -21,6 +21,7 @@ const FIELDS = [
   ["days", "Days", ["days", "duration", "duration days", "length", "work days", "workdays"]],
   ["owner", "Owner", ["owner", "assigned to", "assignee", "assigned", "resource", "resources", "resource names", "responsible", "person", "lead", "who"]],
   ["func", "Function", ["function", "team", "department", "dept", "workstream", "work stream", "functional area", "area", "org", "organization", "stream"]],
+  ["gate", "Stage Gate", ["stage gate", "gate", "stage", "phase gate", "stage gate phase", "gate phase", "sg"]],
   ["status", "Status", ["status", "state", "rag", "rag status", "health", "task status"]],
   ["progress", "Progress %", ["progress", "progress %", "% complete", "percent complete", "complete %", "% done", "percent done", "pct complete", "completion", "% completed"]],
   ["risk", "Risk / Blocker", ["risk", "risks", "blocker", "blockers", "risk / blocker", "risk blocker", "risks / blockers", "issue", "issues", "risks and issues", "impediment", "impediments"]],
@@ -68,7 +69,7 @@ function read(text) {
   text = String(text || "").replace(/^﻿/, "");
   const delimiter = sniffDelimiter(text);
   const all = parseCSV(text, delimiter).map(r => r.map(c => c.replace(/\u00a0/g, " "))).filter(r => r.some(c => String(c).trim() !== ""));
-  if (!all.length) return { headers: [], rows: [], headerRow: 0, delimiter };
+  if (!all.length) return { headers: [], rows: [], pre: [], headerRow: 0, delimiter };
   // the header row is the first of the top 15 rows that names a task column (skips title rows)
   let headerRow = 0;
   for (let i = 0; i < Math.min(15, all.length); i++) {
@@ -78,7 +79,8 @@ function read(text) {
   const width = Math.max(...all.map(r => r.length));
   const headers = Array.from({ length: width }, (_, i) => String(all[headerRow][i] ?? "").trim() || `Column ${i + 1}`);
   const rows = all.slice(headerRow + 1).map(r => Array.from({ length: width }, (_, i) => String(r[i] ?? "").replace(/\s+$/, "")));
-  return { headers, rows, headerRow, delimiter };
+  const pre = all.slice(0, headerRow).map(r => r.map(c => String(c).trim()));
+  return { headers, rows, pre, headerRow, delimiter };
 }
 
 // ------------------------------------------------------------------ column guessing
@@ -156,6 +158,14 @@ function parsePercent(v) {
   if (n > 0 && n <= 1 && !String(v).includes("%") && s.includes(".")) n *= 100;   // 0.8 -> 80
   return Math.max(0, Math.min(100, Math.round(n)));
 }
+const GATES = ["R0", "R1", "R2", "R3", "D1", "D2", "D3", "Post-Launch"];
+function parseGate(v) {
+  const s = String(v || "").trim().toUpperCase().replace(/\s+/g, " ");
+  if (!s) return "";
+  if (/^POST[\s-]?LAUNCH|^PL$/.test(s)) return "Post-Launch";
+  const m = s.match(/\b([RD])\s*-?\s*([0-3])\b/);
+  return m && GATES.includes(m[1] + m[2]) ? m[1] + m[2] : "";
+}
 const truthy = v => /^(y|yes|true|1|x|✓|✔|milestone|summary|group|phase)$/i.test(String(v || "").trim());
 const listRefs = v => {
   const s = String(v || "").replace(/(\S)\s*(fs|ss|ff|sf)(\s*[+-]\s*\d+(\.\d+)?\s*(e?days?|e?d|wks?|w|hrs?|h|mins?|%)?)?(?=$|[,;\s])/gi, "$1");
@@ -205,7 +215,7 @@ function toTasks(rows, map, { dateFormat = "mdy", today } = {}) {
     const t = {
       id: `c${idSeed}${(uid++).toString(36)}`, name, start, end: milestone ? start : end,
       progress, color, deps: [], parent: null, owner: get(r, "owner"), func, status,
-      risk: get(r, "risk"), notes: get(r, "notes"), milestone, group: truthy(get(r, "group")),
+      risk: get(r, "risk"), notes: get(r, "notes"), gate: parseGate(get(r, "gate")), milestone, group: truthy(get(r, "group")),
       _line: line, _indent: rawName.length - rawName.trimStart().length,
       _id: get(r, "id"), _wbs: get(r, "wbs"), _parent: get(r, "parent"), _deps: get(r, "deps"),
     };
@@ -262,19 +272,50 @@ function toTasks(rows, map, { dateFormat = "mdy", today } = {}) {
   return { tasks: ordered, warnings, skipped };
 }
 
+// "Project Name, Kitchen launch" style lines above the task table -> project header
+const HEADER_LINES = {
+  projectName: ["project name", "project", "program", "program name", "product", "product name"],
+  sku: ["sku", "sku #", "sku number", "model", "model number", "item number", "part number"],
+  launchDate: ["launch date", "launch", "go live", "go live date", "release date", "ship date", "on shelf date"],
+  channels: ["confirmed channels", "channels", "channel", "sales channels", "retailers", "customers", "accounts"],
+  lastUpdate: ["last update", "last updated", "updated", "status date", "as of", "report date"],
+  description: ["description", "project description", "summary", "overview", "scope"],
+};
+function readHeader(pre, dateFormat = "mdy") {
+  const out = {};
+  for (const r of pre || []) {
+    const cells = r.filter(c => String(c).trim() !== "");
+    if (cells.length < 2) continue;
+    const key = norm(String(cells[0]).replace(/:$/, ""));
+    const field = Object.keys(HEADER_LINES).find(k => HEADER_LINES[k].includes(key));
+    if (!field || out[field] !== undefined) continue;
+    const val = cells.slice(1).join(", ").trim();
+    if (field === "launchDate" || field === "lastUpdate") { const d = parseDate(val, dateFormat); if (d) out[field] = d; }
+    else if (field === "channels") out.channels = val.split(/[;,]/).map(x => x.trim()).filter(Boolean);
+    else out[field] = val;
+  }
+  return out;
+}
+
 function template() {
   const rows = [
-    ["#", "Task", "Owner", "Function", "Status", "Start", "End", "Days", "Progress %", "Milestone", "Parent #", "Dependencies", "Risk / Blocker", "Notes"],
-    ["1", "Planning", "", "PMO", "", "12/1/2026", "12/5/2026", "", "", "", "", "", "", "Phase: has sub-tasks below"],
-    ["2", "Gather requirements", "Alex", "Product", "Complete", "12/1/2026", "12/3/2026", "3", "100", "", "1", "", "", ""],
-    ["3", "Scope sign-off", "Alex", "Product", "On Track", "12/5/2026", "", "", "", "Yes", "1", "2", "", "Milestone: leave End blank"],
-    ["4", "Design", "Sam", "Design", "On Track", "12/8/2026", "12/11/2026", "4", "50", "", "", "3", "", ""],
-    ["5", "Build", "Jo", "Engineering", "Off Track", "12/14/2026", "", "10", "10", "", "", "4", "Waiting on API access", "End is worked out from Days"],
-    ["6", "Launch", "Alex", "PMO", "Not Required", "12/28/2026", "", "", "", "Yes", "", "5", "", ""],
+    ["Project Name", "Spring 2027 blender launch"],
+    ["SKU", "BL-4400-US"],
+    ["Launch Date", "1/15/2027"],
+    ["Confirmed Channels", "Amazon; Target; Direct-to-consumer website"],
+    ["Description", "New 1,400 W blender for the US market. These lines above the table are optional."],
+    [],
+    ["Stage Gate", "#", "Task", "Owner", "Function", "Status", "Start", "End", "Days", "Progress %", "Milestone", "Parent #", "Dependencies", "Risk / Blocker", "Notes"],
+    ["R0", "1", "Planning", "", "PMO", "", "12/1/2026", "12/5/2026", "", "", "", "", "", "", "Phase: has sub-tasks below"],
+    ["R0", "2", "Gather requirements", "Alex", "Product", "Complete", "12/1/2026", "12/3/2026", "3", "100", "", "1", "", "", ""],
+    ["R1", "3", "Scope sign-off", "Alex", "Product", "On Track", "12/5/2026", "", "", "", "Yes", "1", "2", "", "Milestone: leave End blank"],
+    ["D1", "4", "Design", "Sam", "Design", "On Track", "12/8/2026", "12/11/2026", "4", "50", "", "", "3", "", ""],
+    ["D2", "5", "Build", "Jo", "Engineering", "Off Track", "12/14/2026", "", "10", "10", "", "", "4", "Waiting on API access", "End is worked out from Days"],
+    ["Post-Launch", "6", "Launch", "Alex", "PMO", "Not Required", "12/28/2026", "", "", "", "Yes", "", "5", "", ""],
   ];
   const q = v => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   return rows.map(r => r.map(q).join(",")).join("\r\n") + "\r\n";
 }
 
-window.GhantCSV = { FIELDS: FIELDS.map(([key, label]) => ({ key, label })), read, guess, detectDateFormat, toTasks, template, parseDate, parseStatus };
+window.GhantCSV = { FIELDS: FIELDS.map(([key, label]) => ({ key, label })), read, guess, detectDateFormat, toTasks, template, parseDate, parseStatus, readHeader };
 })();

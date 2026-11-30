@@ -10,6 +10,7 @@ const ZOOM = { day: 30, week: 14, month: 4 };            // px per day
 const ROW = 32;
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 const STATUSES = ["On Track", "Off Track", "Complete", "Not Required"];
+const GATES = ["R0", "R1", "R2", "R3", "D1", "D2", "D3", "Post-Launch"];
 const STATUS_CLASS = { "Complete": "complete", "On Track": "ontrack", "Off Track": "offtrack", "Not Required": "notreq" };
 const SWATCHES = [
   ["#4f7cff", "Blue"], ["#0ea5b7", "Teal"], ["#16a37f", "Green"], ["#65a30d", "Lime"],
@@ -57,17 +58,22 @@ function commit(before) {
   markDirty();
   render();
 }
-function markDirty() {
+function markDirty(stamp = true) {
   S.dirty = true; updateTitle();
+  const today = dstr(todayN());
+  if (stamp && S.project.header && S.project.header.lastUpdate !== today) {
+    S.project.header.lastUpdate = today; renderHeader(false);
+  }
   if (S.saved && S.info?.preferences?.autosave !== false) {
     clearTimeout(autosaveTimer);
     autosaveTimer = setTimeout(() => save(false, true), 1500);
   }
 }
 function updateTitle() {
-  $("#chartName").textContent = S.project.name ? S.project.name + (S.saved ? "" : " (not saved yet)") : "Untitled (not saved yet)";
+  const nm = S.project.name || S.project.header?.projectName || "";
+  $("#chartName").textContent = nm ? nm + (S.saved ? "" : " (not saved yet)") : "Untitled (not saved yet)";
   $("#dirty").hidden = !S.dirty;
-  document.title = (S.dirty ? "● " : "") + (S.project.name || "Untitled") + " — Ghant";
+  document.title = (S.dirty ? "● " : "") + (nm || "Untitled") + " — Ghant";
 }
 function setStatus(t) { $("#status").textContent = t; $("#status").title = t; }
 
@@ -88,10 +94,34 @@ function span(t) {                       // effective [start,end] day numbers
   const s = dnum(t.start);
   return [s, t.milestone ? s : Math.max(s, dnum(t.end))];
 }
+const ownerKey = o => String(o || "").trim().toLowerCase();
+const UNASSIGNED = "\u0000unassigned";
+function ownsTask(t, f) { return f === UNASSIGNED ? !t.group && !ownerKey(t.owner) : ownerKey(t.owner) === f; }
 function visibleTasks() {
+  const f = S.ownerFilter;
+  if (f) {                                   // owner tab: their tasks + the phases they sit in
+    const keep = new Set();
+    for (const t of S.project.tasks) if (ownsTask(t, f)) {
+      keep.add(t.id);
+      let p = t.parent, n = 0; while (p && n++ < 20) { keep.add(p); p = byId(p)?.parent; }
+    }
+    return S.project.tasks.filter(t => keep.has(t.id));
+  }
   const hidden = new Set();
   for (const t of S.project.tasks) if (t.collapsed) descendants(t.id).forEach(d => hidden.add(d.id));
   return S.project.tasks.filter(t => !hidden.has(t.id));
+}
+const isContextRow = t => S.ownerFilter && !ownsTask(t, S.ownerFilter);
+// project header: one per chart
+const HEADER_KEYS = ["projectName", "sku", "launchDate", "lastUpdate", "description", "channels"];
+function blankHeader() { return { projectName: "", sku: "", launchDate: "", lastUpdate: dstr(todayN()), description: "", channels: [] }; }
+function normHeader(h) {
+  h = { ...blankHeader(), lastUpdate: "", ...(h && typeof h === "object" ? h : {}) };
+  for (const k of ["projectName", "sku", "description"]) h[k] = String(h[k] ?? "");
+  for (const k of ["launchDate", "lastUpdate"]) if (!/^\d{4}-\d{2}-\d{2}$/.test(h[k])) h[k] = "";
+  h.channels = (Array.isArray(h.channels) ? h.channels : String(h.channels || "").split(/[;,]/))
+    .map(c => String(c).trim()).filter((c, i, a) => c && a.indexOf(c) === i);
+  return h;
 }
 function normalize(p) {
   const tasks = Array.isArray(p.tasks) ? p.tasks : [];
@@ -108,6 +138,7 @@ function normalize(p) {
     t.deps = Array.isArray(t.deps) ? t.deps : [];
     t.owner = String(t.owner || ""); t.notes = String(t.notes || "");
     t.func = String(t.func || "");                   // Function / team
+    t.gate = GATES.find(g => g.toLowerCase() === String(t.gate || "").trim().toLowerCase()) || "";   // Stage Gate
     t.risk = String(t.risk || "");                   // Risk / blocker
     if (!STATUSES.includes(t.status)) t.status = t.progress >= 100 ? "Complete" : "On Track";
   }
@@ -115,7 +146,7 @@ function normalize(p) {
     t.deps = t.deps.filter(d => ids.has(d) && d !== t.id);
     if (t.parent && !ids.has(t.parent)) t.parent = null;
   }
-  return { ...p, tasks };
+  return { ...p, tasks, header: normHeader(p.header) };
 }
 // Push successors so they start after all their predecessors finish.
 function autoSchedule() {
@@ -147,6 +178,8 @@ function computeRange() {
   const t0 = todayN();
   let a = t0, b = t0;
   for (const t of ts) { const [s, e] = span(t); a = Math.min(a, s); b = Math.max(b, e); }
+  const L = S.project.header?.launchDate;
+  if (L) { a = Math.min(a, dnum(L)); b = Math.max(b, dnum(L)); }
   const pad = S.zoom === "month" ? 45 : S.zoom === "week" ? 14 : 5;
   a -= pad; b += pad * 2;
   if (S.zoom !== "day") a -= ((dow(a) + 6) % 7);           // start on Monday
@@ -156,8 +189,11 @@ function computeRange() {
 const px = () => ZOOM[S.zoom];
 const xOf = n => (n - range[0]) * px();
 
+let headerShownFor = null;
 function render() {
+  if (headerShownFor !== S.project) { headerShownFor = S.project; renderHeader(true); S.ownerFilter = null; }
   computeRange();
+  renderOwnerTabs();
   renderGrid();
   renderTimeline();
   updateTitle();
@@ -174,7 +210,8 @@ function renderGrid() {
     const twist = hasKids ? (t.collapsed ? "▸" : "▾") : "";
     const idx = S.project.tasks.indexOf(t) + 1;
     const st = statusOf(t), risks = risksIn(t);
-    return `<div class="grid-row${t.id === S.sel ? " sel" : ""}${t.group ? " is-group" : ""}" data-id="${t.id}">
+    return `<div class="grid-row${t.id === S.sel ? " sel" : ""}${t.group ? " is-group" : ""}${isContextRow(t) ? " ctx" : ""}" data-id="${t.id}">
+      <div class="c-gate">${t.gate ? `<span class="gate g-${t.gate.toLowerCase().replace(/[^a-z0-9]/g, "")}">${t.gate}</span>` : ""}</div>
       <div class="c-id">${idx}</div>
       <div class="c-name" style="padding-left:${6 + depth(t) * 16}px">
         <span class="twist" data-twist="${hasKids ? t.id : ""}">${twist}</span>
@@ -252,6 +289,8 @@ function renderTimeline() {
   $("#tlHead").innerHTML = `<div class="hrow top" style="width:${w}px">${top}</div><div class="hrow bot" style="width:${w}px">${bot}</div>`;
   rows.forEach((t, i) => { bg += `<div class="rowline${t.id === S.sel ? " sel" : ""}" style="top:${i * ROW}px"></div>`; });
   if (t0 >= a && t0 <= b) bg += `<div class="today" style="left:${xOf(t0) + px() / 2}px" title="Today"></div>`;
+  const L = S.project.header?.launchDate;
+  if (L) bg += `<div class="launch" style="left:${xOf(dnum(L)) + px() / 2}px" title="Launch date: ${fmtLong(dnum(L))}"><span>🚀 Launch ${fmtShort(L)}</span></div>`;
   $("#tlBg").innerHTML = bg;
 
   // bars
@@ -260,7 +299,7 @@ function renderTimeline() {
     const [s, e] = span(t);
     const y = i * ROW;
     const sel = t.id === S.sel ? " sel" : "";
-    const late = !$("#autoSched").checked && isLate(t) ? " late" : "";
+    const late = (!$("#autoSched").checked && isLate(t) ? " late" : "") + (isContextRow(t) ? " ctx" : "");
     if (t.milestone) {
       const x = xOf(s) + px() / 2 - 9;
       pos[t.id] = { x1: x, x2: x + 18, y: y + ROW / 2, ms: true };
@@ -269,7 +308,7 @@ function renderTimeline() {
     const x = xOf(s), bw = Math.max((e - s + 1) * px(), 4);
     pos[t.id] = { x1: x, x2: x + bw, y: y + ROW / 2 };
     if (t.group) {
-      return `<div class="bar group${sel}" data-id="${t.id}" style="left:${x}px;top:${y + 9}px;width:${bw}px;background:${t.color};color:${t.color}" title="${esc(t.name)}"><span class="lbl">${esc(t.name)}</span></div>`;
+      return `<div class="bar group${sel}${late}" data-id="${t.id}" style="left:${x}px;top:${y + 9}px;width:${bw}px;background:${t.color};color:${t.color}" title="${esc(t.name)}"><span class="lbl">${esc(t.name)}</span></div>`;
     }
     const st = statusOf(t);
     const tip = `${t.name}\n${dstr(s)} → ${dstr(e)} (${e - s + 1}d) · ${t.progress}%\nStatus: ${st}` +
@@ -325,7 +364,7 @@ function newTask(milestone = false) {
     start: dstr(start), end: dstr(start + (milestone ? 0 : 4)), progress: 0,
     color: milestone ? "#e0a100" : (ref && !ref.group ? ref.color : PALETTE.find(c => !used.has(c)) || PALETTE[0]),
     deps: [], milestone, group: false, parent: ref ? (ref.group && !ref.collapsed ? ref.id : ref.parent) : null,
-    owner: ref && !ref.group ? ref.owner : "", func: ref ? ref.func : "", status: "On Track", risk: "", notes: "",
+    owner: S.ownerFilter && S.ownerFilter !== UNASSIGNED ? ownerNames().find(o => ownerKey(o) === S.ownerFilter) || "" : ref && !ref.group ? ref.owner : "", func: ref ? ref.func : "", gate: ref ? ref.gate || "" : "", status: "On Track", risk: "", notes: "",
   };
 }
 function insertAfterSel(t) {
@@ -404,7 +443,7 @@ function openEditor(t, isNew = false) {
   f.days.value = dnum(t.end) - dnum(t.start) + 1;
   f.owner.value = t.owner || ""; f.progress.value = t.progress; setSwatch(t.color);
   f.milestone.checked = !!t.milestone; f.group.checked = !!t.group; f.notes.value = t.notes || "";
-  f.func.value = t.func || ""; f.risk.value = t.risk || "";
+  f.func.value = t.func || ""; f.risk.value = t.risk || ""; f.gate.value = t.gate || "";
   f.status.value = STATUSES.includes(t.status) ? t.status : "On Track";
   const rolled = t.group && descendants(t.id).length > 0;
   f.status.disabled = rolled;
@@ -486,6 +525,7 @@ $("#swatches").addEventListener("keydown", e => {        // arrow keys move arou
     t.end = t.milestone ? t.start : (f.end.value && dnum(f.end.value) >= dnum(t.start) ? f.end.value : t.start);
     t.owner = f.owner.value.trim();
     t.func = f.func.value.trim();
+    t.gate = GATES.includes(f.gate.value) ? f.gate.value : "";
     if (!f.status.disabled) t.status = STATUSES.includes(f.status.value) ? f.status.value : "On Track";
     t.risk = f.risk.value.trim();
     t.progress = clamp(Math.round(Number(f.progress.value) || 0), 0, 100);
@@ -645,7 +685,7 @@ async function saveBrowser(saveAs, quiet) {
   if ((saveAs || !S.saved) && store.canPickFile && !useFolder) {
     // the normal "Save As" window: pick any folder and file name on this computer
     let handle;
-    try { handle = await store.pickSaveFile(store.safeName(S.project.name || "My project") + ".ghant.json"); }
+    try { handle = await store.pickSaveFile(store.safeName(S.project.name || S.project.header?.projectName || "My project") + ".ghant.json"); }
     catch (err) { if (err.name !== "AbortError") toast("Couldn't save: " + err.message, true); return false; }
     const ok = await saveToFile(store.newFileRecord(handle), true);
     if (ok) toast(`Saved to ${handle.name}`);
@@ -673,7 +713,7 @@ async function save(saveAs = false, quiet = false) {
 async function saveStore(presetName, quiet, saveAs) {
   let name = presetName || S.project.name;
   if (!presetName && (!name || saveAs || !S.saved)) {
-    name = await ask(saveAs ? "Save as" : "Save chart", whereText(), { input: name || "My project", ok: "Save" });
+    name = await ask(saveAs ? "Save as" : "Save chart", whereText(), { input: name || S.project.header?.projectName || "My project", ok: "Save" });
     if (!name) return false;
     const exists = (await store.list()).projects.some(p => p.name.toLowerCase() === store.safeName(name).toLowerCase());
     if (exists && (saveAs || !S.saved || name !== S.project.name)) {
@@ -756,21 +796,26 @@ $("#openDlg").addEventListener("click", async e => {
   } catch (err) { toast("Couldn't open: " + err.message, true); }
 });
 function newChart() {
-  S.project = { name: null, tasks: [] }; S.saved = false; S.dirty = false; S.sel = null; S.undo = []; S.redo = [];
+  S.project = { name: null, tasks: [], header: blankHeader() }; S.saved = false; S.dirty = false; S.sel = null; S.undo = []; S.redo = [];
   S.file = null; S.fileNeedsPerm = false;
   render(); showPaths(); scrollToDay(todayN());
+  setHeaderOpen(true);
+  setTimeout(() => $("#hProjectName").focus(), 50);
 }
 
 function toCSV() {
   const q = v => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const idx = id => S.project.tasks.findIndex(t => t.id === id) + 1;
-  const rows = [["#", "Name", "Owner", "Function", "Status", "Start", "End", "Days", "Progress %", "Milestone", "Group", "Parent #", "Dependencies #", "Risk / Blocker", "Notes"]];
+  const rows = [["Stage Gate", "#", "Name", "Owner", "Function", "Status", "Start", "End", "Days", "Progress %", "Milestone", "Group", "Parent #", "Dependencies #", "Risk / Blocker", "Notes"]];
   S.project.tasks.forEach((t, i) => {
     const [s, e] = span(t);
-    rows.push([i + 1, t.name, t.owner, t.func, statusOf(t), dstr(s), dstr(e), e - s + 1, t.group ? groupProgress(t) : t.progress,
+    rows.push([t.gate, i + 1, t.name, t.owner, t.func, statusOf(t), dstr(s), dstr(e), e - s + 1, t.group ? groupProgress(t) : t.progress,
       t.milestone ? "yes" : "", t.group ? "yes" : "", t.parent ? idx(t.parent) : "", t.deps.map(idx).join(" "), t.risk, t.notes]);
   });
-  return rows.map(r => r.map(q).join(",")).join("\r\n");
+  const h = S.project.header || blankHeader();
+  const top = [["Project Name", h.projectName], ["SKU", h.sku], ["Launch Date", h.launchDate], ["Confirmed Channels", h.channels.join("; ")],
+    ["Last Update", h.lastUpdate], ["Description", h.description], []];
+  return [...top, ...rows].map(r => r.map(q).join(",")).join("\r\n");
 }
 function toXlsx() {
   const idx = id => S.project.tasks.findIndex(t => t.id === id) + 1;
@@ -779,9 +824,11 @@ function toXlsx() {
     return { num: i + 1, name: t.name, depth: depth(t), owner: t.owner, start: s, end: e, days: e - s + 1,
       progress: t.group ? groupProgress(t) : t.progress, milestone: !!t.milestone, group: !!t.group,
       deps: t.deps.map(idx).join(" "), notes: t.notes, color: t.color,
-      func: t.func, status: statusOf(t), risk: t.risk };
+      func: t.func, status: statusOf(t), risk: t.risk, gate: t.gate };
   });
-  return window.GhantXlsx.build({ title: S.project.name || "Untitled", tasks, today: todayN() });
+  const h = S.project.header || blankHeader();
+  return window.GhantXlsx.build({ title: h.projectName || S.project.name || "Untitled", tasks, today: todayN(),
+    header: { ...h, launch: h.launchDate ? dnum(h.launchDate) : null, updated: h.lastUpdate ? dnum(h.lastUpdate) : null } });
 }
 async function exportAs(fmt) {
   const content = fmt === "csv" ? toCSV() : fmt === "xlsx" ? toXlsx()
@@ -867,8 +914,8 @@ function csvPreview() {
   const byId = new Map(tasks.map(t => [t.id, t]));
   const depthOf = t => { let d = 0, p = t.parent; while (p && d < 10) { d++; p = byId.get(p)?.parent; } return d; };
   $("#csvPreview").innerHTML =
-    `<table class="csv-table"><thead><tr><th>Task</th><th>Start</th><th>End</th><th>Owner</th><th>Function</th><th>Status</th></tr></thead><tbody>` +
-    show.map(t => `<tr><td style="padding-left:${6 + depthOf(t) * 12}px"><span class="dot${t.milestone ? " ms" : ""}" style="background:${t.color}"></span>${t.group ? "<b>" : ""}${esc(t.name)}${t.group ? "</b>" : ""}</td>` +
+    `<table class="csv-table"><thead><tr><th>Gate</th><th>Task</th><th>Start</th><th>End</th><th>Owner</th><th>Function</th><th>Status</th></tr></thead><tbody>` +
+    show.map(t => `<tr><td>${esc(t.gate || "")}</td><td style="padding-left:${6 + depthOf(t) * 12}px"><span class="dot${t.milestone ? " ms" : ""}" style="background:${t.color}"></span>${t.group ? "<b>" : ""}${esc(t.name)}${t.group ? "</b>" : ""}</td>` +
       `<td>${fmtShort(t.start)}</td><td>${fmtShort(t.end)}</td><td>${esc(t.owner)}</td><td>${esc(t.func)}</td><td>${statusPill(t.status)}</td></tr>`).join("") +
     `</tbody></table>` +
     (tasks.length > show.length ? `<p class="note">…and ${tasks.length - show.length} more.</p>` : "") +
@@ -883,6 +930,7 @@ $("#csvDlg").addEventListener("close", async () => {
   if ($("#csvDlg").returnValue !== "import" || !csvState) { csvState = null; return; }
   const { tasks, warnings } = csvConvert();
   const mode = $("#csvForm").mode.value, file = csvState.file;
+  const csvState0 = { ...csvState, dateFormat: $("#csvForm").dateFormat.value };
   csvState = null;
   if (!tasks.length) return;
   if (mode === "add") {
@@ -892,8 +940,11 @@ $("#csvDlg").addEventListener("close", async () => {
     commit(before);
   } else {
     if (!(await confirmDiscard())) return;
-    S.project = normalize({ name: null, tasks });
-    S.project.name = store.safeName(file.replace(/\.(csv|tsv|txt)$/i, ""));
+    const header = window.GhantCSV.readHeader(csvState0.read.pre, csvState0.dateFormat);
+    S.project = normalize({ name: null, tasks, header });
+    if (!S.project.header.projectName) S.project.header.projectName = file.replace(/\.(csv|tsv|txt)$/i, "");
+    S.project.header.lastUpdate = dstr(todayN());
+    S.project.name = store.safeName(S.project.header.projectName);
     S.saved = false; S.dirty = true; S.sel = null; S.undo = []; S.redo = []; S.file = null; S.fileNeedsPerm = false;
     render(); showPaths();
     scrollToDay(Math.min(...S.project.tasks.map(t => span(t)[0])));
@@ -902,6 +953,118 @@ $("#csvDlg").addEventListener("close", async () => {
   toast(`Imported ${tasks.length} task${tasks.length === 1 ? "" : "s"}${warnings.length ? ` (${warnings.length} to check)` : ""}. Click Save to keep it`);
 });
 
+// ---------------------------------------------------------------- owner tabs (bottom of the app)
+function ownerNames() {
+  const seen = new Map();
+  for (const t of S.project.tasks) { const k = ownerKey(t.owner); if (k && !seen.has(k)) seen.set(k, t.owner.trim()); }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b));
+}
+function ownerStats(f) {
+  const mine = S.project.tasks.filter(t => !t.group && (f ? ownsTask(t, f) : true));
+  const off = mine.filter(t => t.status === "Off Track").length;
+  const open = mine.filter(t => !["Complete", "Not Required"].includes(t.status));
+  const next = open.map(t => span(t)[1]).filter(e => e >= todayN()).sort((a, b) => a - b)[0];
+  const overdue = open.filter(t => span(t)[1] < todayN()).length;
+  const risks = mine.filter(t => t.risk).length;
+  return { n: mine.length, off, open: open.length, next, overdue, risks };
+}
+function renderOwnerTabs() {
+  const names = ownerNames();
+  if (S.ownerFilter && S.ownerFilter !== UNASSIGNED && !names.some(n => ownerKey(n) === S.ownerFilter)) S.ownerFilter = null;
+  const un = S.project.tasks.filter(t => ownsTask(t, UNASSIGNED)).length;
+  if (S.ownerFilter === UNASSIGNED && !un) S.ownerFilter = null;
+  const tab = (key, label, f) => {
+    const st = ownerStats(f), on = (S.ownerFilter || "") === key;
+    return `<button type="button" class="otab${on ? " on" : ""}" data-owner="${esc(key)}" role="tab" aria-selected="${on}"` +
+      ` title="${esc(label)}: ${st.n} task${st.n === 1 ? "" : "s"}${st.off ? `, ${st.off} off track` : ""}">` +
+      `${st.off ? '<span class="odot" aria-label="has off-track work"></span>' : ""}${esc(label)} <span class="ocount">${st.n}</span></button>`;
+  };
+  $("#ownerTabsList").innerHTML = tab("", "All tasks", null) + names.map(n => tab(ownerKey(n), n, ownerKey(n))).join("") +
+    (un && names.length ? tab(UNASSIGNED, "Unassigned", UNASSIGNED) : "");
+  // quick snapshot for the selected person
+  const f = S.ownerFilter;
+  if (!f) { $("#ownerSnap").innerHTML = names.length ? `<span class="muted">Click a name for that person's tasks</span>` : `<span class="muted">Add owners to tasks to get a tab per person</span>`; return; }
+  const st = ownerStats(f);
+  const bits = [`<b>${st.open}</b> open`];
+  if (st.off) bits.push(`<b class="bad">${st.off}</b> off track`);
+  if (st.overdue) bits.push(`<b class="bad">${st.overdue}</b> past due`);
+  if (st.risks) bits.push(`⚠ ${st.risks} with risks`);
+  if (st.next != null) bits.push(`next finish ${fmtShort(dstr(st.next))}`);
+  $("#ownerSnap").innerHTML = bits.join(" · ");
+}
+$("#ownerTabsList").addEventListener("click", e => {
+  const b = e.target.closest(".otab"); if (!b) return;
+  S.ownerFilter = b.dataset.owner || null;
+  if (S.sel && !visibleTasks().some(t => t.id === S.sel)) S.sel = null;
+  render();
+  $("#tlBody").scrollTop = 0;
+  const v = visibleTasks().filter(t => !isContextRow(t));
+  if (v.length) scrollToDay(Math.min(...v.map(t => span(t)[0])));
+});
+
+// ---------------------------------------------------------------- project header panel
+const CHANNEL_SUGGESTIONS = ["Amazon", "Best Buy", "Costco", "Home Depot", "Lowe's", "Sam's Club", "Target", "Walmart", "Wayfair", "Direct-to-consumer website", "Retail stores", "Wholesale / distributors"];
+function headerSummary(h) {
+  const bits = [];
+  if (h.sku) bits.push(`SKU <b>${esc(h.sku)}</b>`);
+  if (h.launchDate) {
+    const days = dnum(h.launchDate) - todayN();
+    const when = days > 0 ? `in ${days} day${days === 1 ? "" : "s"}` : days === 0 ? "today" : `${-days} day${days === -1 ? "" : "s"} ago`;
+    bits.push(`🚀 Launch <b>${fmtLong(dnum(h.launchDate))}</b> <span class="muted">(${when})</span>`);
+  }
+  if (h.channels.length) bits.push(`Channels: ${h.channels.map(esc).join(", ")}`);
+  if (h.lastUpdate) bits.push(`<span class="muted">Updated ${fmtLong(dnum(h.lastUpdate))}</span>`);
+  return `<b class="pn">${esc(h.projectName || "Untitled project")}</b>` + (bits.length ? " · " + bits.join(" · ") : ` <span class="muted">· add the SKU, launch date and channels</span>`);
+}
+function renderHeader(fillInputs) {
+  const h = S.project.header || (S.project.header = blankHeader());
+  if (fillInputs) {
+    for (const el of document.querySelectorAll("#projBody [data-h]")) if (el !== document.activeElement) el.value = h[el.dataset.h] || "";
+  } else {
+    const lu = $("#hLastUpdate"); if (lu !== document.activeElement) lu.value = h.lastUpdate || "";
+  }
+  $("#chanChips").innerHTML = h.channels.map((c, i) =>
+    `<span class="chip">${esc(c)}<button type="button" class="chip-x" data-i="${i}" aria-label="Remove ${esc(c)}" title="Remove">×</button></span>`).join("");
+  $("#projSummary").innerHTML = headerSummary(h);
+}
+function setHeaderOpen(open, persist = false) {
+  $("#proj").classList.toggle("closed", !open);
+  $("#projToggle").setAttribute("aria-expanded", open);
+  $("#projToggle").textContent = open ? "▾" : "▸";
+  if (persist) prefs({ headerOpen: open });
+}
+function headerChanged(key) {
+  // editing Last Update by hand should not be overwritten by the automatic stamp
+  markDirty(key !== "lastUpdate");
+  renderHeader(false);
+  if (key === "launchDate") render();
+  if (key === "projectName") updateTitle();
+}
+$("#projBody").addEventListener("input", e => {
+  const el = e.target.closest("[data-h]"); if (!el) return;
+  S.project.header[el.dataset.h] = el.value;
+  headerChanged(el.dataset.h);
+});
+$("#projToggle").addEventListener("click", () => setHeaderOpen($("#proj").classList.contains("closed"), true));
+$("#projSummary").addEventListener("click", () => { if ($("#proj").classList.contains("closed")) setHeaderOpen(true, true); });
+function addChannel(v) {
+  const h = S.project.header;
+  for (const c of String(v).split(/[;,]/).map(x => x.trim()).filter(Boolean))
+    if (!h.channels.some(x => x.toLowerCase() === c.toLowerCase())) h.channels.push(c);
+  $("#chanInput").value = "";
+  headerChanged("channels");
+}
+$("#chanInput").addEventListener("keydown", e => {
+  if ((e.key === "Enter" || e.key === ",") && e.target.value.trim()) { e.preventDefault(); addChannel(e.target.value); }
+  else if (e.key === "Backspace" && !e.target.value && S.project.header.channels.length) { S.project.header.channels.pop(); headerChanged("channels"); }
+});
+$("#chanInput").addEventListener("change", e => { if (e.target.value.trim()) addChannel(e.target.value); });   // picked from suggestions
+$("#chanChips").addEventListener("click", e => {
+  const x = e.target.closest(".chip-x"); if (!x) return;
+  S.project.header.channels.splice(Number(x.dataset.i), 1); headerChanged("channels");
+});
+$("#chanList").innerHTML = CHANNEL_SUGGESTIONS.map(c => `<option value="${esc(c)}">`).join("");
+
 // ---------------------------------------------------------------- printing
 // Builds a print-only page (#printView): the whole timeline fitted to the paper width,
 // split across pages, plus an optional task table. Fixed light colours, even in dark mode.
@@ -909,24 +1072,30 @@ const PAPER = { letter: [8.5, 11], a4: [8.27, 11.69], legal: [8.5, 14], tabloid:
 let printOpts = { orient: "landscape", paper: "letter", chart: true, table: true };
 function fmtLong(n) { const d = new Date(n * DAY); return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`; }
 function buildPrintView(o = printOpts) {
-  const tasks = S.project.tasks;
+  const tasks = o.mine && S.ownerFilter ? visibleTasks() : S.project.tasks;
+  const who = o.mine && S.ownerFilter ? (S.ownerFilter === UNASSIGNED ? "Unassigned tasks" : `${ownerNames().find(n => ownerKey(n) === S.ownerFilter)}'s tasks`) : "";
   const [pw, ph] = PAPER[o.paper] || PAPER.letter;
   const [W_in, H_in] = o.orient === "landscape" ? [ph, pw] : [pw, ph];
   const margin = 0.4, W = Math.floor((W_in - 2 * margin) * 96), H = Math.floor((H_in - 2 * margin) * 96);
   $("#pageStyle").textContent = `@page { size: ${o.paper} ${o.orient}; margin: ${margin}in; }`;
   const spans = tasks.map(span);
-  let a = Math.min(todayN(), ...spans.map(x => x[0])), b = Math.max(todayN(), ...spans.map(x => x[1]));
-  if (!tasks.length) { a = todayN(); b = a + 30; }
+  const LD = S.project.header?.launchDate ? dnum(S.project.header.launchDate) : null;
+  let a = Math.min(todayN(), ...spans.map(x => x[0]), LD ?? Infinity), b = Math.max(todayN(), ...spans.map(x => x[1]), LD ?? -Infinity);
+  if (!tasks.length) { a = Math.min(todayN(), LD ?? Infinity); b = Math.max(a + 30, (LD ?? 0) + 7); }
   a -= 1; b += 2;
-  const title = esc(S.project.name || "Untitled");
+  const H0 = S.project.header || blankHeader();
+  const title = esc(H0.projectName || S.project.name || "Untitled") + (who ? ` <span style="font-weight:400;color:#6b7385">· ${esc(who)}</span>` : "");
+  const facts = [H0.sku && `SKU ${esc(H0.sku)}`, H0.launchDate && `Launch ${fmtLong(dnum(H0.launchDate))}`,
+    H0.channels.length && `Channels: ${H0.channels.map(esc).join(", ")}`, H0.lastUpdate && `Last update ${fmtLong(dnum(H0.lastUpdate))}`].filter(Boolean).join(" · ");
   const sub = tasks.length ? `${fmtLong(Math.min(...spans.map(x => x[0])))} – ${fmtLong(Math.max(...spans.map(x => x[1])))} · ${tasks.length} task${tasks.length === 1 ? "" : "s"}` : "No tasks";
   const printed = `Printed ${new Date().toLocaleDateString()}`;
-  const header = `<div class="pv-head"><div><div class="pv-title">${title}</div><div class="pv-sub">${sub}</div></div><div class="pv-sub">${printed}</div></div>`;
+  const header = `<div class="pv-head"><div><div class="pv-title">${title}</div><div class="pv-sub">${facts ? facts + "<br>" : ""}${sub}</div></div><div class="pv-sub">${printed}</div></div>`;
+  const descBlock = H0.description ? `<div class="pv-desc">${esc(H0.description)}</div>` : "";
   let html = "";
 
   if (o.chart) {
     const NAME = Math.min(260, Math.round(W * 0.27)), TL = W - NAME, ROWH = 22, HEAD = 34;
-    const perPage = Math.max(5, Math.floor((H - 70 - HEAD) / ROWH));
+    const perPage = Math.max(5, Math.floor((H - 70 - HEAD - (H0.description ? 60 : 0) - 14) / ROWH));
     const ppd = TL / (b - a + 1);                                   // pixels per day
     const x = n => NAME + (n - a) * ppd;
     const t0 = todayN();
@@ -950,7 +1119,9 @@ function buildPrintView(o = printOpts) {
         bot += `<text x="${x(n) + 2}" y="29" class="d">${d.getUTCDate()}</text>`;
       }
     }
-    const today = t0 >= a && t0 <= b ? `<line x1="${x(t0) + ppd / 2}" y1="${HEAD}" x2="${x(t0) + ppd / 2}" y2="100%" stroke="#d9485f" stroke-width="1.5"/>` : "";
+    const today = (t0 >= a && t0 <= b ? `<line x1="${x(t0) + ppd / 2}" y1="${HEAD}" x2="${x(t0) + ppd / 2}" y2="100%" stroke="#d9485f" stroke-width="1.5"/>` : "") +
+      (LD != null ? `<line x1="${x(LD) + ppd / 2}" y1="${HEAD}" x2="${x(LD) + ppd / 2}" y2="100%" stroke="#e0a100" stroke-width="2" stroke-dasharray="5 3"/>` +
+        `<text x="${x(LD) + ppd / 2 + 4}" y="${HEAD + 11}" class="l" style="font-weight:700;fill:#a16207">Launch</text>` : "");
     for (let p = 0; p < Math.max(1, Math.ceil(tasks.length / perPage)); p++) {
       const chunk = tasks.slice(p * perPage, (p + 1) * perPage);
       const h = HEAD + chunk.length * ROWH + 6;
@@ -986,7 +1157,7 @@ function buildPrintView(o = printOpts) {
         const late = A.x2 > B.x1 + 1, col = late ? "#d9485f" : "#8a93a8";
         links += `<path d="M${A.x2},${A.y} h4 V${B.y} H${B.x1 - 1}" fill="none" stroke="${col}" stroke-width="1"${late ? ' stroke-dasharray="3 2"' : ""} marker-end="url(#pa${late ? "b" : ""})"/>`;
       }
-      html += `<section class="pv-page">${header}
+      html += `<section class="pv-page">${header}${p === 0 ? descBlock : ""}
         <svg class="pv-chart" width="${W}" height="${h}" viewBox="0 0 ${W} ${h}" xmlns="http://www.w3.org/2000/svg">
           <defs><marker id="pa" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L8,4L0,8z" fill="#8a93a8"/></marker>
           <marker id="pab" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L8,4L0,8z" fill="#d9485f"/></marker></defs>
@@ -1003,9 +1174,9 @@ function buildPrintView(o = printOpts) {
   }
   if (o.table) {
     const idx = id => S.project.tasks.findIndex(t => t.id === id) + 1;
-    html += `<section class="pv-page pv-table">${header}<table><thead><tr><th>#</th><th>Task</th><th>Owner</th><th>Function</th><th>Status</th><th>Start</th><th>End</th><th>Days</th><th>%</th><th>Dependencies</th><th>Risk / Blocker</th><th>Notes</th></tr></thead><tbody>` +
+    html += `<section class="pv-page pv-table">${header}${o.chart ? "" : descBlock}<table><thead><tr><th>Gate</th><th>#</th><th>Task</th><th>Owner</th><th>Function</th><th>Status</th><th>Start</th><th>End</th><th>Days</th><th>%</th><th>Dependencies</th><th>Risk / Blocker</th><th>Notes</th></tr></thead><tbody>` +
       tasks.map((t, i) => { const [s, e] = span(t);
-        return `<tr class="${t.group ? "g" : ""}"><td>${i + 1}</td><td style="padding-left:${6 + depth(t) * 12}px"><span class="sw" style="background:${t.color}"></span>${esc(t.name)}</td>` +
+        return `<tr class="${t.group ? "g" : ""}${o.mine && isContextRow(t) ? " ctx" : ""}"><td>${esc(t.gate)}</td><td>${idx(t.id)}</td><td style="padding-left:${6 + depth(t) * 12}px"><span class="sw" style="background:${t.color}"></span>${esc(t.name)}</td>` +
           `<td>${esc(t.owner)}</td><td>${esc(t.func)}</td><td><span class="pst pst-${STATUS_CLASS[statusOf(t)]}">${statusOf(t)}</span></td><td>${fmtShort(dstr(s))}</td><td>${fmtShort(dstr(e))}</td><td>${t.milestone ? "◆" : e - s + 1}</td>` +
           `<td>${t.group ? groupProgress(t) : t.progress}%</td><td>${t.deps.map(idx).join(", ")}</td><td class="rk">${esc(risksIn(t).join("; "))}</td><td>${esc(t.notes)}</td></tr>`; }).join("") +
       `</tbody></table></section>`;
@@ -1016,13 +1187,16 @@ function openPrint() {
   const f = $("#printForm");
   f.orient.value = printOpts.orient; f.paper.value = printOpts.paper;
   f.chart.checked = printOpts.chart; f.table.checked = printOpts.table;
+  const name = S.ownerFilter === UNASSIGNED ? "unassigned" : ownerNames().find(n => ownerKey(n) === S.ownerFilter);
+  $("#printMine").hidden = !S.ownerFilter;
+  if (S.ownerFilter) { f.mine.checked = true; $("#printMineName").textContent = S.ownerFilter === UNASSIGNED ? "the unassigned tasks" : `${name}'s tasks`; }
   $("#printDlg").returnValue = "";
   $("#printDlg").showModal();
 }
 $("#printDlg").addEventListener("close", () => {
   if ($("#printDlg").returnValue !== "print") return;
   const f = $("#printForm");
-  printOpts = { orient: f.orient.value, paper: f.paper.value, chart: f.chart.checked, table: f.table.checked };
+  printOpts = { orient: f.orient.value, paper: f.paper.value, chart: f.chart.checked, table: f.table.checked, mine: !!S.ownerFilter && f.mine.checked };
   if (!printOpts.chart && !printOpts.table) printOpts.chart = true;
   prefs({ print: printOpts });
   buildPrintView(printOpts);
@@ -1206,8 +1380,14 @@ $("#autoSched").addEventListener("change", e => {
 
 document.addEventListener("keydown", e => {
   if (document.querySelector("dialog[open]")) return;
-  if (["INPUT", "TEXTAREA"].includes(e.target.tagName)) return;
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) {
+    // file shortcuts still work while typing in a field (e.g. the project header)
+    if (mod && k === "s") { e.preventDefault(); e.target.blur(); save(e.shiftKey); }
+    else if (mod && k === "p") { e.preventDefault(); openPrint(); }
+    else if (mod && k === "o") { e.preventDefault(); openDialog(); }
+    return;
+  }
   if (mod && e.shiftKey && k === "d") { e.preventDefault(); actions.theme(); }
   else if (mod && k === "p") { e.preventDefault(); openPrint(); }
   else if (mod && k === "s") { e.preventDefault(); save(e.shiftKey); }
@@ -1254,6 +1434,7 @@ addEventListener("beforeunload", e => { if (S.dirty && !quitting) { if (S.saved)
     if (prefsNow.autoSchedule === false) $("#autoSched").checked = false;
     if (["light", "dark"].includes(prefsNow.theme)) setTheme(prefsNow.theme, false);
     if (prefsNow.print) printOpts = { ...printOpts, ...prefsNow.print };
+    setHeaderOpen(prefsNow.headerOpen !== false);
     updateFolderBar();
     const last = BROWSER ? store.lastOpened() : null;
     if (last?.kind === "file") {
