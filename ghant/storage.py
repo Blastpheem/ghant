@@ -266,7 +266,7 @@ def sample_project() -> dict:
             {"id": "t6", "gate": "D2", "name": "Implementation", "start": d(11), "end": d(18), "progress": 20,
              "color": "#16a37f", "deps": ["t5"], "parent": "t4", "owner": "Jo", "func": "Engineering",
              "status": "Off Track", "risk": "Waiting on API access from the vendor"},
-            {"id": "t7", "gate": "D3", "name": "Testing", "start": d(19), "end": d(23), "progress": 0,
+            {"id": "t7", "gate": "D3", "name": "Testing", "start": d(21), "end": d(23), "progress": 0,
              "color": "#d9485f", "deps": ["t6"], "parent": None, "owner": "Alex", "func": "QA", "status": "On Track"},
             {"id": "t8", "gate": "Post-Launch", "name": "Launch", "start": d(25), "end": d(25), "progress": 0,
              "color": "#e0a100", "deps": ["t7"], "milestone": True, "parent": None, "owner": "Alex", "func": "PMO",

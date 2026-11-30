@@ -7,7 +7,7 @@
 <!-- Privacy guarantee: this page may only talk to the site it was loaded from.
      It cannot send your charts to any other server. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-qyzfoPNj3n8v0HKBNxT+W9bRgKsNA1Q7w1pyDZsUxNg='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
-<meta name="ghant-version" content="2026.11.30.4">
+<meta name="ghant-version" content="2026.11.30.5">
 <meta name="theme-color" content="#1f2a44">
 <link rel="manifest" href="manifest.webmanifest">
 <title>Ghant</title>
@@ -19,7 +19,7 @@
     if (t !== "dark" && t !== "light") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
     r.dataset.theme = t; })();
 </script>
-<link rel="stylesheet" href="styles.css?v=2026.11.30.4">
+<link rel="stylesheet" href="styles.css?v=2026.11.30.5">
 </head>
 <body>
 <header class="toolbar">
@@ -37,6 +37,7 @@
     <button data-act="outdent" title="Move out of group (Shift+Tab)">←</button>
     <button data-act="up" title="Move up (Alt+↑)">↑</button>
     <button data-act="down" title="Move down (Alt+↓)">↓</button>
+    <button data-act="duplicate" title="Duplicate the selected task or phase (Ctrl+D)">⧉</button>
     <button data-act="undo" title="Undo (Ctrl+Z)">↶</button>
     <button data-act="redo" title="Redo (Ctrl+Y)">↷</button>
   </div>
@@ -71,11 +72,13 @@
         <button data-act="rename">Rename chart…</button>
         <button data-act="delete-chart">Delete chart…</button>
         <hr>
+        <button data-act="calendar">Work calendar &amp; holidays…</button>
+        <hr>
         <button data-act="folder" id="folderMenu">Open data folder</button>
         <button data-act="about">Where are my files?</button>
         <hr>
         <button data-act="quit">Quit Ghant</button>
-        <div class="menu-ver" id="menuVer">Ghant version 2026.11.30.4</div>
+        <div class="menu-ver" id="menuVer">Ghant version 2026.11.30.5</div>
       </div>
     </div>
   </div>
@@ -113,11 +116,27 @@
   </div>
 </section>
 
+<div class="viewbar" id="viewBar" role="toolbar" aria-label="Filter and view">
+  <input type="search" id="fSearch" placeholder="Search tasks, owners, notes… (Ctrl+F)" autocomplete="off" aria-label="Search tasks">
+  <div class="fdrop" data-f="status"><button type="button" class="fbtn">Status ▾</button><div class="fpop" hidden></div></div>
+  <div class="fdrop" data-f="func"><button type="button" class="fbtn">Function ▾</button><div class="fpop" hidden></div></div>
+  <div class="fdrop" data-f="gate"><button type="button" class="fbtn">Stage Gate ▾</button><div class="fpop" hidden></div></div>
+  <label class="fchk"><input type="checkbox" id="fPastDue"> Past due</label>
+  <label class="fchk"><input type="checkbox" id="fCrit"> Critical only</label>
+  <button type="button" id="fClear" class="linkbtn" hidden>Clear filters</button>
+  <span id="fCount" class="muted"></span>
+  <span class="spacer"></span>
+  <span id="critNote" class="critnote" hidden></span>
+  <button type="button" id="critBtn" title="Highlight the chain of tasks that drives the launch date">⚡ Critical path</button>
+  <select id="baseSel" title="Compare with a saved baseline"></select>
+  <button type="button" id="calBtn" data-act="calendar" title="Working days and holidays">📅 Mon–Fri</button>
+</div>
+
 <main class="split">
   <section class="grid" id="grid">
     <div class="grid-head">
       <div class="c-gate">Stage Gate</div><div class="c-id">#</div><div class="c-name">Task</div><div class="c-owner">Owner</div><div class="c-func">Function</div><div class="c-status">Status</div>
-      <div class="c-date">Start</div><div class="c-date">End</div><div class="c-dur">Days</div><div class="c-pct">%</div>
+      <div class="c-date">Start</div><div class="c-date">End</div><div class="c-dur">Days</div><div class="c-pct">%</div><div class="c-slip" title="Working days the finish has moved since the baseline">Slip</div>
     </div>
     <div class="grid-body" id="gridBody"></div>
   </section>
@@ -133,6 +152,13 @@
     </div>
   </section>
 </main>
+<div class="bulkbar" id="bulkBar" hidden>
+  <b id="bulkCount"></b>
+  <button type="button" id="bulkEdit" class="primary">Edit together… </button>
+  <button type="button" id="bulkDup">⧉ Duplicate</button>
+  <button type="button" id="bulkDel" class="danger">Delete</button>
+  <button type="button" id="bulkClear" title="Clear selection (Esc)">✕</button>
+</div>
 <nav class="owner-tabs" id="ownerTabs" aria-label="Tasks by owner">
   <div class="otabs" id="ownerTabsList" role="tablist"></div>
   <div class="osnap" id="ownerSnap"></div>
@@ -146,7 +172,7 @@
     <div class="row">
       <label>Start <input type="date" name="start" required></label>
       <label>End <input type="date" name="end" required></label>
-      <label>Days <input type="number" name="days" min="1" step="1"></label>
+      <label><span>Days <small id="daysUnit" class="muted">working days</small></span> <input type="number" name="days" min="1" step="1"></label>
     </div>
     <div class="row">
       <label>Owner
@@ -182,6 +208,7 @@
     </fieldset>
     <menu>
       <button value="delete" class="danger" id="taskDelete">Delete</button>
+      <button value="duplicate" type="submit" id="taskDup" title="Save and make a copy (Ctrl+D)">⧉ Duplicate</button>
       <span class="spacer"></span>
       <button value="cancel" formnovalidate>Cancel</button>
       <button value="ok" class="primary">OK</button>
@@ -245,6 +272,55 @@
   </form>
 </dialog>
 
+<!-- work calendar -->
+<dialog id="calDlg">
+  <form method="dialog" id="calForm">
+    <h2>Work calendar &amp; holidays</h2>
+    <label class="check"><input type="checkbox" name="useWorkdays"> Count <b>working days</b> (skip days off and holidays) for durations, dragging, links and slip</label>
+    <fieldset><legend>Working days</legend>
+      <div class="wd-row">
+        <label class="check"><input type="checkbox" name="wd" value="1"> Mon</label><label class="check"><input type="checkbox" name="wd" value="2"> Tue</label>
+        <label class="check"><input type="checkbox" name="wd" value="3"> Wed</label><label class="check"><input type="checkbox" name="wd" value="4"> Thu</label>
+        <label class="check"><input type="checkbox" name="wd" value="5"> Fri</label><label class="check"><input type="checkbox" name="wd" value="6"> Sat</label>
+        <label class="check"><input type="checkbox" name="wd" value="0"> Sun</label>
+      </div>
+    </fieldset>
+    <fieldset><legend>Holidays</legend>
+      <div id="holList" class="hol-list"></div>
+      <div class="row hol-add">
+        <label>Date <input type="date" name="newDate"></label>
+        <label>Name <input name="newName" placeholder="e.g. Company shutdown" autocomplete="off"></label>
+        <button type="button" id="calAdd">Add</button>
+      </div>
+      <button type="button" id="calUS" class="linkbtn">＋ Add US federal holidays</button>
+    </fieldset>
+    <label class="check"><input type="checkbox" name="makeDefault"> Use this calendar for my new projects too</label>
+    <menu><span class="spacer"></span><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Save</button></menu>
+  </form>
+</dialog>
+
+<!-- several tasks at once -->
+<dialog id="bulkDlg">
+  <form method="dialog" id="bulkForm">
+    <h2 id="bulkTitle">Edit tasks together</h2>
+    <p class="note">Anything left on “keep as is” stays the same on each task.</p>
+    <div class="row">
+      <label>Owner <span class="combo"><select name="owner"></select><input name="ownerNew" placeholder="New name" hidden autocomplete="off"></span></label>
+      <label>Function <span class="combo"><select name="func"></select><input name="funcNew" placeholder="New function" hidden autocomplete="off"></span></label>
+    </div>
+    <div class="row">
+      <label>Status <select name="status"><option value="__keep">— keep as is —</option><option>On Track</option><option>Off Track</option><option>Complete</option><option>Not Required</option></select></label>
+      <label>Stage Gate <span class="combo"><select name="gate"></select><input name="gateNew" placeholder="New gate" hidden autocomplete="off"></span></label>
+    </div>
+    <div class="row">
+      <label>Progress % <input type="number" name="progress" min="0" max="100" step="5" placeholder="keep as is"></label>
+      <label>Move dates by (working days) <input type="number" name="shift" step="1" value="0" title="Negative moves earlier"></label>
+      <label>Color <select name="color"><option value="__keep">— keep as is —</option></select></label>
+    </div>
+    <menu><span class="spacer"></span><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Apply</button></menu>
+  </form>
+</dialog>
+
 <!-- print options -->
 <dialog id="printDlg">
   <form method="dialog" id="printForm">
@@ -278,9 +354,9 @@
 <input type="file" id="csvFile" accept=".csv,.tsv,.txt,text/csv" hidden>
 <input type="file" id="importFile" accept=".json,application/json" hidden>
 <div id="toast" class="toast" hidden></div>
-<script src="store.js?v=2026.11.30.4"></script>
-<script src="xlsx.js?v=2026.11.30.4"></script>
-<script src="csvimport.js?v=2026.11.30.4"></script>
-<script src="app.js?v=2026.11.30.4"></script>
+<script src="store.js?v=2026.11.30.5"></script>
+<script src="xlsx.js?v=2026.11.30.5"></script>
+<script src="csvimport.js?v=2026.11.30.5"></script>
+<script src="app.js?v=2026.11.30.5"></script>
 </body>
 </html>

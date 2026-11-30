@@ -46,7 +46,7 @@ function sampleProject() {
     T("t4", "Build", 7, 18, 35, "#16a37f", [], { group: true, func: "Engineering", gate: "D1" }),
     T("t5", "Design", 7, 10, 80, "#16a37f", ["t3"], { parent: "t4", owner: "Sam", func: "Design", status: "On Track", gate: "D1" }),
     T("t6", "Implementation", 11, 18, 20, "#16a37f", ["t5"], { parent: "t4", owner: "Jo", func: "Engineering", status: "Off Track", risk: "Waiting on API access from the vendor", gate: "D2" }),
-    T("t7", "Testing", 19, 23, 0, "#d9485f", ["t6"], { owner: "Alex", func: "QA", status: "On Track", gate: "D3" }),
+    T("t7", "Testing", 21, 23, 0, "#d9485f", ["t6"], { owner: "Alex", func: "QA", status: "On Track", gate: "D3" }),
     T("t8", "Launch", 25, 25, 0, "#e0a100", ["t7"], { milestone: true, owner: "Alex", func: "PMO", status: "On Track", gate: "Post-Launch" }),
   ] };
 }

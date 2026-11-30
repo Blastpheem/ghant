@@ -168,14 +168,23 @@ function parseGate(v) {
   return String(v).trim().slice(0, 24);              // a gate outside the standard eight: keep it as written
 }
 const truthy = v => /^(y|yes|true|1|x|✓|✔|milestone|summary|group|phase)$/i.test(String(v || "").trim());
+// "3", "3FS+2 days", "4SS", "5SS-1d", "Design FS+3" -> { ref, type, lag (working days), note }
 const listRefs = v => {
-  const s = String(v || "").replace(/(\S)\s*(fs|ss|ff|sf)(\s*[+-]\s*\d+(\.\d+)?\s*(e?days?|e?d|wks?|w|hrs?|h|mins?|%)?)?(?=$|[,;\s])/gi, "$1");
-  return (/[,;]/.test(s) ? s.split(/[,;]+/) : s.split(/\s+/)).map(x => x.trim()).filter(Boolean);
+  const s = String(v || "").replace(/\s*([+-])\s*(\d+(?:\.\d+)?)\s*(e?days?|e?d|wks?|w|hrs?|h|mins?)\b/gi, "$1$2$3");
+  return (/[,;]/.test(s) ? s.split(/[,;]+/) : s.split(/\s+/)).map(x => x.trim()).filter(Boolean).map(tok => {
+    const m = tok.match(/^(.*?\S)\s*(fs|ss|ff|sf)?(?:([+-])(\d+(?:\.\d+)?)(e?days?|e?d|wks?|w|hrs?|h|mins?)?)?$/i);
+    if (!m || (!m[2] && !m[3])) return { ref: tok, type: "FS", lag: 0 };
+    let lag = m[3] ? Number(m[4]) * (m[3] === "-" ? -1 : 1) : 0;
+    const unit = (m[5] || "d").toLowerCase();
+    if (/^w/.test(unit)) lag *= 5; else if (/^(h|m)/.test(unit)) lag = lag / (unit[0] === "h" ? 8 : 480);
+    const T = (m[2] || "FS").toUpperCase();
+    return { ref: m[1], type: T === "SS" ? "SS" : "FS", lag: Math.round(lag), note: T === "FF" || T === "SF" ? T : "" };
+  });
 };
 
 // ------------------------------------------------------------------ rows -> tasks
 const COLORS = ["#4f7cff", "#0ea5b7", "#16a37f", "#65a30d", "#e0a100", "#f97316", "#d9485f", "#db2777", "#8b5cf6", "#4f46e5", "#92400e", "#64748b"];
-function toTasks(rows, map, { dateFormat = "mdy", today } = {}) {
+function toTasks(rows, map, { dateFormat = "mdy", today, endFromDays, startFromDays } = {}) {
   const get = (r, k) => (map[k] >= 0 ? String(r[map[k]] ?? "").trim() : "");
   const warnings = [], skipped = [], tasks = [];
   const todayStr = today || new Date().toISOString().slice(0, 10);
@@ -197,8 +206,8 @@ function toTasks(rows, map, { dateFormat = "mdy", today } = {}) {
     const days = daysRaw ? Math.max(0, Math.round(+daysRaw[0])) : null;
     if (get(r, "start") && !start) warnings.push(`Row ${line} (“${name}”): couldn't read the start date “${get(r, "start")}”`);
     if (get(r, "end") && !end) warnings.push(`Row ${line} (“${name}”): couldn't read the end date “${get(r, "end")}”`);
-    if (start && !end && days != null) end = dstr(dnum(start) + Math.max(0, days - 1));
-    if (!start && end && days != null) start = dstr(dnum(end) - Math.max(0, days - 1));
+    if (start && !end && days != null) end = endFromDays ? endFromDays(start, Math.max(1, days)) : dstr(dnum(start) + Math.max(0, days - 1));
+    if (!start && end && days != null) start = startFromDays ? startFromDays(end, Math.max(1, days)) : dstr(dnum(end) - Math.max(0, days - 1));
     if (!start && end) start = end;
     if (start && !end) end = start;
     if (!start) { start = end = todayStr; warnings.push(`Row ${line} (“${name}”): no dates, so it was placed on today`); }
@@ -250,10 +259,14 @@ function toTasks(rows, map, { dateFormat = "mdy", today } = {}) {
       stack.push({ lvl, id: t.id });
     }
     if (t._deps) {
-      for (const ref of listRefs(t._deps)) {
-        const d = resolve(ref);
-        if (d && d !== t.id && !t.deps.includes(d)) t.deps.push(d);
-        else if (!d) warnings.push(`Row ${t._line} (“${t.name}”): dependency “${ref}” wasn't found`);
+      t.depMeta = {};
+      for (const L of listRefs(t._deps)) {
+        const d = resolve(L.ref);
+        if (d && d !== t.id && !t.deps.includes(d)) {
+          t.deps.push(d);
+          if (L.type === "SS" || L.lag) t.depMeta[d] = { type: L.type, lag: L.lag };
+          if (L.note) warnings.push(`Row ${t._line} (“${t.name}”): link “${L.ref}${L.note}” was read as “after it finishes”`);
+        } else if (!d) warnings.push(`Row ${t._line} (“${t.name}”): dependency “${L.ref}” wasn't found`);
       }
     }
   }

@@ -167,6 +167,14 @@ function build({ title, tasks, today, header = null }) {
   pj.text(0, 10, "Tasks", label); pj.text(1, 10, `${n.length} tasks: ${cnt("Complete")} complete, ${cnt("On Track")} on track, ${cnt("Off Track")} off track, ${cnt("Not Required")} not required`);
   const risks = tasks.filter(k => k.risk).length;
   pj.text(0, 11, "Open risks", label); pj.text(1, 11, risks ? `${risks} task${risks === 1 ? "" : "s"} with a risk or blocker (see the Tasks sheet)` : "None recorded");
+  let pr = 12;
+  if (H0.calendar) { pj.text(0, pr, "Work calendar", label); pj.text(1, pr++, H0.calendar); }
+  if (H0.baseline) {
+    pj.text(0, pr, "Compared with", label); pj.text(1, pr++, `Baseline ${H0.baseline}`);
+    const late = tasks.filter(k => !k.group && k.base && k.base.slip > 0).length, early = tasks.filter(k => !k.group && k.base && k.base.slip < 0).length;
+    pj.text(0, pr, "Slip", label); pj.text(1, pr++, `${late} task${late === 1 ? "" : "s"} finishing later than baselined, ${early} earlier`);
+  }
+  if (H0.critical) { pj.text(0, pr, "Critical path", label); pj.text(1, pr++, H0.critical); }
   const sheet0 = pj.toXml({ widths: [22, 90], heights: { 8: H0.description && H0.description.length > 90 ? 15 * Math.min(8, Math.ceil(H0.description.length / 90)) : 0 } });
 
   // ---- Sheet 1: Tasks
@@ -174,9 +182,13 @@ function build({ title, tasks, today, header = null }) {
   const exported = new Date().toLocaleString();
   t.text(0, 0, title || "Untitled", S.title);
   t.text(0, 1, `Exported from Ghant on ${exported}`, S.sub);
-  const H = ["Stage Gate", "#", "Task", "Owner", "Function", "Status", "Start", "End", "Days", "Progress", "Milestone", "Group", "Dependencies #", "Risk / Blocker", "Notes"];
+  const hasBase = tasks.some(k => k.base !== undefined), hasCrit = tasks.some(k => k.critical !== undefined);
+  const H = ["Stage Gate", "#", "Task", "Owner", "Function", "Status", "Start", "End", "Days", "Progress", "Milestone", "Group", "Dependencies #", "Risk / Blocker", "Notes",
+    ...(hasBase ? ["Baseline Start", "Baseline End", "Slip (working days)"] : []), ...(hasCrit ? ["Critical path"] : [])];
   const centered = new Set([0, 1, 5, 8, 9, 10, 11, 12]);
   const gateStyle = st.xf({ bold: true, h: "center", color: "FF3C4A66", bg: "FFE8ECF4" });
+  const slipLate = st.xf({ bold: true, h: "center", color: "FFC22F47" }), slipEarly = st.xf({ bold: true, h: "center", color: "FF0F7A5C" });
+  const critStyle = st.xf({ bold: true, h: "center", color: "FFE8590C" });
   H.forEach((h, i) => t.text(i, 3, h, centered.has(i) ? S.headC : S.head));
   tasks.forEach((k, i) => {
     const r = 4 + i, b = !!k.group;
@@ -195,9 +207,18 @@ function build({ title, tasks, today, header = null }) {
     t.text(12, r, k.deps, S.num);
     t.text(13, r, k.risk, riskStyle);
     t.text(14, r, k.notes, S.wrap);
+    let cx = 15;
+    if (hasBase) {
+      const B = k.base || {};
+      if (B.start != null) t.num(cx, r, serial(B.start), S.date); cx++;
+      if (B.end != null) t.num(cx, r, serial(B.end), S.date); cx++;
+      if (B.slip == null) t.text(cx, r, "new", S.num); else t.num(cx, r, B.slip, B.slip > 0 ? slipLate : B.slip < 0 ? slipEarly : S.num); cx++;
+    }
+    if (hasCrit) { t.text(cx, r, k.critical ? "Yes" : "", k.critical ? critStyle : S.num); cx++; }
   });
   const last = 4 + Math.max(tasks.length, 1) - 1;
-  const sheet1 = t.toXml({ widths: [12, 5, 42, 16, 16, 14, 12, 12, 7, 10, 10, 8, 13, 40, 40], freeze: { r: 4 }, filter: `A4:O${last + 1}` });
+  const lastCol = col(H.length - 1);
+  const sheet1 = t.toXml({ widths: [12, 5, 42, 16, 16, 14, 12, 12, 7, 10, 10, 8, 13, 40, 40, ...(hasBase ? [13, 13, 12] : []), ...(hasCrit ? [11] : [])], freeze: { r: 4 }, filter: `A4:${lastCol}${last + 1}` });
 
   // ---- Sheet 2: Gantt timeline
   const g = Sheet();
@@ -287,7 +308,7 @@ function build({ title, tasks, today, header = null }) {
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
 <bookViews><workbookView/></bookViews>
 <sheets><sheet name="Project" sheetId="3" r:id="rId4"/><sheet name="Tasks" sheetId="1" r:id="rId1"/><sheet name="Gantt" sheetId="2" r:id="rId2"/></sheets>
-<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="1" hidden="1">Tasks!$A$4:$O$${last + 1}</definedName></definedNames>
+<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="1" hidden="1">Tasks!$A$4:$${col(Math.max(14, (tasks.some(k => k.base !== undefined) ? 17 : 14) + (tasks.some(k => k.critical !== undefined) ? 1 : 0)))}$${last + 1}</definedName></definedNames>
 </workbook>`),
     f("xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">

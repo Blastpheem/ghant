@@ -2,7 +2,7 @@
    Only the app's own files are cached. Charts are never sent anywhere.
    Always asks the site for the newest copy first (so updates arrive straight away),
    and falls back to the saved copy only when offline. */
-const VERSION = "2026.11.30.4";
+const VERSION = "2026.11.30.5";
 const CACHE = "ghant-" + VERSION;
 const FILES = ["./", "index.html", "styles.css?v=" + VERSION, "store.js?v=" + VERSION, "xlsx.js?v=" + VERSION,
   "csvimport.js?v=" + VERSION, "app.js?v=" + VERSION, "icon.svg", "manifest.webmanifest"];
