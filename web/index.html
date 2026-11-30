@@ -7,6 +7,7 @@
 <!-- Privacy guarantee: this page may only talk to the site it was loaded from.
      It cannot send your charts to any other server. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-qyzfoPNj3n8v0HKBNxT+W9bRgKsNA1Q7w1pyDZsUxNg='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<meta name="ghant-version" content="2026.11.30.3">
 <meta name="theme-color" content="#1f2a44">
 <link rel="manifest" href="manifest.webmanifest">
 <title>Ghant</title>
@@ -18,7 +19,7 @@
     if (t !== "dark" && t !== "light") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
     r.dataset.theme = t; })();
 </script>
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css?v=2026.11.30.3">
 </head>
 <body>
 <header class="toolbar">
@@ -74,6 +75,7 @@
         <button data-act="about">Where are my files?</button>
         <hr>
         <button data-act="quit">Quit Ghant</button>
+        <div class="menu-ver" id="menuVer">Ghant version 2026.11.30.3</div>
       </div>
     </div>
   </div>
@@ -278,9 +280,9 @@
 <input type="file" id="csvFile" accept=".csv,.tsv,.txt,text/csv" hidden>
 <input type="file" id="importFile" accept=".json,application/json" hidden>
 <div id="toast" class="toast" hidden></div>
-<script src="store.js"></script>
-<script src="xlsx.js"></script>
-<script src="csvimport.js"></script>
-<script src="app.js"></script>
+<script src="store.js?v=2026.11.30.3"></script>
+<script src="xlsx.js?v=2026.11.30.3"></script>
+<script src="csvimport.js?v=2026.11.30.3"></script>
+<script src="app.js?v=2026.11.30.3"></script>
 </body>
 </html>

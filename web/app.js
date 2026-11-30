@@ -1420,7 +1420,18 @@ if (!BROWSER) {
   // the web version: no Quit, works offline once loaded
   $('[data-act="quit"]').hidden = true; $('[data-act="quit"]').previousElementSibling.hidden = true;
   $('[data-act="folder"]').textContent = "Choose save folder…";
-  if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  if ("serviceWorker" in navigator && location.protocol !== "file:") {
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(reg => reg.update()).catch(() => {});
+    // a newer Ghant was published while this tab was open
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hadController) return;
+      const t = $("#toast");
+      t.innerHTML = 'Ghant was updated. <button type="button" id="reloadNow">Reload</button>';
+      t.className = "toast"; t.hidden = false; clearTimeout(toastTimer);
+      $("#reloadNow").onclick = async () => { if (S.dirty && S.saved) await save(false, true); location.reload(); };
+    });
+  }
 }
 addEventListener("beforeunload", e => { if (S.dirty && !quitting) { if (S.saved) save(false, true); else { e.preventDefault(); e.returnValue = ""; } } });
 
