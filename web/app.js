@@ -705,8 +705,19 @@ function toCSV() {
   });
   return rows.map(r => r.map(q).join(",")).join("\r\n");
 }
+function toXlsx() {
+  const idx = id => S.project.tasks.findIndex(t => t.id === id) + 1;
+  const tasks = S.project.tasks.map((t, i) => {
+    const [s, e] = span(t);
+    return { num: i + 1, name: t.name, depth: depth(t), owner: t.owner, start: s, end: e, days: e - s + 1,
+      progress: t.group ? groupProgress(t) : t.progress, milestone: !!t.milestone, group: !!t.group,
+      deps: t.deps.map(idx).join(" "), notes: t.notes, color: t.color };
+  });
+  return window.GhantXlsx.build({ title: S.project.name || "Untitled", tasks, today: todayN() });
+}
 async function exportAs(fmt) {
-  const content = fmt === "csv" ? toCSV() : JSON.stringify({ ...S.project, name: S.project.name || "Untitled" }, null, 2);
+  const content = fmt === "csv" ? toCSV() : fmt === "xlsx" ? toXlsx()
+    : JSON.stringify({ ...S.project, name: S.project.name || "Untitled" }, null, 2);
   try {
     const r = await store.exportFile(S.project.name || "Untitled", fmt, content);
     if (r.downloaded) return toast(`Downloaded ${r.downloaded}`);
@@ -726,6 +737,136 @@ $("#importFile").addEventListener("change", async e => {
     render(); toast(`Imported ${S.project.tasks.length} tasks — click Save to keep it`);
   } catch (err) { toast("Import failed: " + err.message, true); }
 });
+
+// ---------------------------------------------------------------- printing
+// Builds a print-only page (#printView): the whole timeline fitted to the paper width,
+// split across pages, plus an optional task table. Fixed light colours, even in dark mode.
+const PAPER = { letter: [8.5, 11], a4: [8.27, 11.69], legal: [8.5, 14], tabloid: [11, 17] };
+let printOpts = { orient: "landscape", paper: "letter", chart: true, table: true };
+function fmtLong(n) { const d = new Date(n * DAY); return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`; }
+function buildPrintView(o = printOpts) {
+  const tasks = S.project.tasks;
+  const [pw, ph] = PAPER[o.paper] || PAPER.letter;
+  const [W_in, H_in] = o.orient === "landscape" ? [ph, pw] : [pw, ph];
+  const margin = 0.4, W = Math.floor((W_in - 2 * margin) * 96), H = Math.floor((H_in - 2 * margin) * 96);
+  $("#pageStyle").textContent = `@page { size: ${o.paper} ${o.orient}; margin: ${margin}in; }`;
+  const spans = tasks.map(span);
+  let a = Math.min(todayN(), ...spans.map(x => x[0])), b = Math.max(todayN(), ...spans.map(x => x[1]));
+  if (!tasks.length) { a = todayN(); b = a + 30; }
+  a -= 1; b += 2;
+  const title = esc(S.project.name || "Untitled");
+  const sub = tasks.length ? `${fmtLong(Math.min(...spans.map(x => x[0])))} – ${fmtLong(Math.max(...spans.map(x => x[1])))} · ${tasks.length} task${tasks.length === 1 ? "" : "s"}` : "No tasks";
+  const printed = `Printed ${new Date().toLocaleDateString()}`;
+  const header = `<div class="pv-head"><div><div class="pv-title">${title}</div><div class="pv-sub">${sub}</div></div><div class="pv-sub">${printed}</div></div>`;
+  let html = "";
+
+  if (o.chart) {
+    const NAME = Math.min(260, Math.round(W * 0.27)), TL = W - NAME, ROWH = 22, HEAD = 34;
+    const perPage = Math.max(5, Math.floor((H - 70 - HEAD) / ROWH));
+    const ppd = TL / (b - a + 1);                                   // pixels per day
+    const x = n => NAME + (n - a) * ppd;
+    const t0 = todayN();
+    // header ticks
+    let grid = "", top = "", bot = "";
+    for (let n = a; n <= b; n++) {
+      const d = new Date(n * DAY), wd = d.getUTCDay();
+      if (d.getUTCDate() === 1 || n === a) {
+        grid += `<line x1="${x(n)}" y1="0" x2="${x(n)}" y2="100%" stroke="#c9cfdb"/>`;
+        // label the month only if it has room before the next month starts
+        const left = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)) / DAY - n;
+        const room = Math.min(left, b - n + 1) * ppd;
+        const label = room > 62 ? `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}` : room > 26 ? MONTHS[d.getUTCMonth()] : "";
+        if (label) top += `<text x="${x(n) + 3}" y="13" class="m">${label}</text>`;
+      }
+      if (ppd >= 12) {
+        if (wd === 0 || wd === 6) grid += `<rect x="${x(n)}" y="${HEAD}" width="${ppd}" height="100%" fill="#f3f4f8"/>`;
+        bot += `<text x="${x(n) + ppd / 2}" y="29" class="d" text-anchor="middle">${d.getUTCDate()}</text>`;
+      } else if (wd === 1 && ppd * 7 >= 18) {
+        grid += `<line x1="${x(n)}" y1="${HEAD - 12}" x2="${x(n)}" y2="100%" stroke="#eef0f5"/>`;
+        bot += `<text x="${x(n) + 2}" y="29" class="d">${d.getUTCDate()}</text>`;
+      }
+    }
+    const today = t0 >= a && t0 <= b ? `<line x1="${x(t0) + ppd / 2}" y1="${HEAD}" x2="${x(t0) + ppd / 2}" y2="100%" stroke="#d9485f" stroke-width="1.5"/>` : "";
+    for (let p = 0; p < Math.max(1, Math.ceil(tasks.length / perPage)); p++) {
+      const chunk = tasks.slice(p * perPage, (p + 1) * perPage);
+      const h = HEAD + chunk.length * ROWH + 6;
+      const pos = {};
+      let rows = "", bars = "", links = "";
+      chunk.forEach((t, i) => {
+        const y = HEAD + i * ROWH, [s, e] = span(t), cy = y + ROWH / 2;
+        if (i % 2) rows += `<rect x="0" y="${y}" width="${W}" height="${ROWH}" fill="#fafbfd"/>`;
+        const nm = String(t.name).length > 40 ? String(t.name).slice(0, 39) + "…" : t.name;
+        rows += `<text x="${6 + depth(t) * 12}" y="${cy + 4}" class="${t.group ? "n g" : "n"}">${esc(nm)}</text>`;
+        if (t.milestone) {
+          const cx = x(s) + ppd / 2;
+          pos[t.id] = { x1: cx - 6, x2: cx + 6, y: cy };
+          bars += `<path d="M${cx},${cy - 7}L${cx + 7},${cy}L${cx},${cy + 7}L${cx - 7},${cy}Z" fill="${t.color}"/>`;
+          bars += `<text x="${cx + 10}" y="${cy + 4}" class="l">${fmtShort(dstr(s))}</text>`;
+        } else {
+          const bx = x(s), bw = Math.max(3, (e - s + 1) * ppd);
+          pos[t.id] = { x1: bx, x2: bx + bw, y: cy };
+          if (t.group) {
+            bars += `<rect x="${bx}" y="${cy - 3}" width="${bw}" height="6" fill="${t.color}"/>` +
+              `<path d="M${bx},${cy + 3}l5,0l-5,5z M${bx + bw},${cy + 3}l-5,0l5,5z" fill="${t.color}"/>`;
+          } else {
+            const pct = t.progress / 100;
+            bars += `<rect x="${bx}" y="${cy - 7}" width="${bw}" height="14" rx="3" fill="${t.color}"/>` +
+              (pct ? `<rect x="${bx}" y="${cy - 7}" width="${bw * pct}" height="14" rx="3" fill="#000" fill-opacity=".22"/>` : "");
+          }
+          const lbl = `${t.group ? groupProgress(t) : t.progress}%${t.owner ? " · " + t.owner : ""}`;
+          if (bx + bw + 60 < W) bars += `<text x="${bx + bw + 4}" y="${cy + 4}" class="l">${esc(lbl)}</text>`;
+        }
+      });
+      for (const t of chunk) for (const d of t.deps) {
+        const A = pos[d], B = pos[t.id]; if (!A || !B) continue;
+        const late = A.x2 > B.x1 + 1, col = late ? "#d9485f" : "#8a93a8";
+        links += `<path d="M${A.x2},${A.y} h4 V${B.y} H${B.x1 - 1}" fill="none" stroke="${col}" stroke-width="1"${late ? ' stroke-dasharray="3 2"' : ""} marker-end="url(#pa${late ? "b" : ""})"/>`;
+      }
+      html += `<section class="pv-page">${header}
+        <svg class="pv-chart" width="${W}" height="${h}" viewBox="0 0 ${W} ${h}" xmlns="http://www.w3.org/2000/svg">
+          <defs><marker id="pa" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L8,4L0,8z" fill="#8a93a8"/></marker>
+          <marker id="pab" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L8,4L0,8z" fill="#d9485f"/></marker></defs>
+          ${rows}<g>${grid}</g>${today}
+          <rect x="0" y="0" width="${W}" height="${HEAD}" fill="#f4f6fa"/>${top}${bot}
+          <line x1="0" y1="${HEAD}" x2="${W}" y2="${HEAD}" stroke="#c9cfdb"/>
+          <line x1="${NAME}" y1="0" x2="${NAME}" y2="${h}" stroke="#c9cfdb"/>
+          <text x="6" y="22" class="m">Task</text>
+          ${links}${bars}
+          <rect x="0.5" y="0.5" width="${W - 1}" height="${h - 1}" fill="none" stroke="#c9cfdb"/>
+        </svg>
+        <div class="pv-foot">Page ${p + 1}${chunk.length < tasks.length ? ` · tasks ${p * perPage + 1}–${p * perPage + chunk.length} of ${tasks.length}` : ""}</div></section>`;
+    }
+  }
+  if (o.table) {
+    const idx = id => S.project.tasks.findIndex(t => t.id === id) + 1;
+    html += `<section class="pv-page pv-table">${header}<table><thead><tr><th>#</th><th>Task</th><th>Owner</th><th>Start</th><th>End</th><th>Days</th><th>%</th><th>Depends on</th><th>Notes</th></tr></thead><tbody>` +
+      tasks.map((t, i) => { const [s, e] = span(t);
+        return `<tr class="${t.group ? "g" : ""}"><td>${i + 1}</td><td style="padding-left:${6 + depth(t) * 12}px"><span class="sw" style="background:${t.color}"></span>${esc(t.name)}</td>` +
+          `<td>${esc(t.owner)}</td><td>${fmtShort(dstr(s))}</td><td>${fmtShort(dstr(e))}</td><td>${t.milestone ? "◆" : e - s + 1}</td>` +
+          `<td>${t.group ? groupProgress(t) : t.progress}%</td><td>${t.deps.map(idx).join(", ")}</td><td>${esc(t.notes)}</td></tr>`; }).join("") +
+      `</tbody></table></section>`;
+  }
+  $("#printView").innerHTML = html;
+}
+function openPrint() {
+  const f = $("#printForm");
+  f.orient.value = printOpts.orient; f.paper.value = printOpts.paper;
+  f.chart.checked = printOpts.chart; f.table.checked = printOpts.table;
+  $("#printDlg").returnValue = "";
+  $("#printDlg").showModal();
+}
+$("#printDlg").addEventListener("close", () => {
+  if ($("#printDlg").returnValue !== "print") return;
+  const f = $("#printForm");
+  printOpts = { orient: f.orient.value, paper: f.paper.value, chart: f.chart.checked, table: f.table.checked };
+  if (!printOpts.chart && !printOpts.table) printOpts.chart = true;
+  prefs({ print: printOpts });
+  buildPrintView(printOpts);
+  setTimeout(() => window.print(), 50);
+});
+// browser menu / Ctrl+P also get the print layout
+addEventListener("beforeprint", () => { if (!$("#printView").innerHTML) buildPrintView(printOpts); });
+addEventListener("afterprint", () => { $("#printView").innerHTML = ""; });
 
 // ---------------------------------------------------------------- local folder (web version)
 function updateFolderBar() {
@@ -814,9 +955,10 @@ const actions = {
   undo, redo,
   today: () => scrollToDay(todayN()),
   "export-csv": () => exportAs("csv"),
+  "export-xlsx": () => exportAs("xlsx"),
   "export-json": () => exportAs("json"),
   import: () => $("#importFile").click(),
-  print: () => window.print(),
+  print: () => openPrint(),
   folder: () => openWhere(),
   install: async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; $("#installBtn").hidden = true; },
   rename: async () => {
@@ -901,6 +1043,7 @@ document.addEventListener("keydown", e => {
   if (["INPUT", "TEXTAREA"].includes(e.target.tagName)) return;
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (mod && e.shiftKey && k === "d") { e.preventDefault(); actions.theme(); }
+  else if (mod && k === "p") { e.preventDefault(); openPrint(); }
   else if (mod && k === "s") { e.preventDefault(); save(e.shiftKey); }
   else if (mod && k === "o") { e.preventDefault(); openDialog(); }
   else if (mod && k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
@@ -944,6 +1087,7 @@ addEventListener("beforeunload", e => { if (S.dirty && !quitting) { if (S.saved)
     if (prefsNow.gridWidth) $("#grid").style.width = prefsNow.gridWidth + "px";
     if (prefsNow.autoSchedule === false) $("#autoSched").checked = false;
     if (["light", "dark"].includes(prefsNow.theme)) setTheme(prefsNow.theme, false);
+    if (prefsNow.print) printOpts = { ...printOpts, ...prefsNow.print };
     updateFolderBar();
     const last = BROWSER ? store.lastOpened() : null;
     if (last?.kind === "file") {

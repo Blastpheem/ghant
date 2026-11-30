@@ -85,7 +85,9 @@ Documents/Ghant/          (or ~/Ghant if you have no Documents folder)
 | Dark mode | The ☾ / ☀ button in the toolbar, or `Ctrl+Shift+D`. Your choice is remembered in `settings.json`. Until you pick one, Ghant follows your computer's light/dark setting |
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Y` |
 | Save | `Ctrl+S`. After the first save, changes autosave |
-| Export | **More → Export CSV / JSON** (saved to `exports/`), **Print / PDF** |
+| Excel | **Excel** button: an `.xlsx` workbook with a **Tasks** sheet (real dates, % progress, filters) and a colored **Gantt** timeline sheet |
+| Print / PDF | **🖨 Print** button or `Ctrl+P`. Choose landscape/portrait, paper size, and whether to include the timeline and the task table. The whole project is fitted to the page width, and long charts split across pages. Pick **Save as PDF** as the printer to make a PDF |
+| Other exports | **More → Export CSV / JSON** |
 
 On launch, Ghant reopens the chart you used last. Launching it a second time just brings the existing window back. When you close the browser tab, Ghant shuts itself down.
 
@@ -94,7 +96,7 @@ On launch, Ghant reopens the chart you used last. Launching it a second time jus
 * `ghant.pyw`: the entry point the desktop shortcut runs (on Windows it runs with no console window)
 * `ghant/storage.py`: creates the local folders and handles save, load, backup and export
 * `ghant/server.py`: a small web server that listens on `127.0.0.1` only and needs a random token for every launch
-* `web/`: the chart editor (plain HTML, CSS and JS, no dependencies). `store.js` saves either through the desktop server or straight to a folder on your computer from the browser
+* `web/`: the chart editor (plain HTML, CSS and JS, no dependencies). `xlsx.js` builds Excel files in the browser. `store.js` saves either through the desktop server or straight to a folder on your computer from the browser
 * `index.html`: sends GitHub Pages visitors to `web/`
 * `ghant/icons.py`: the app icons stored as text (the installers write them to `assets/`)
 * `install/`: installers for each OS, plus the one-line download scripts

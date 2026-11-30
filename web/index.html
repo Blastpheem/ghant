@@ -46,6 +46,10 @@
     <button data-act="today">Today</button>
   </div>
   <div class="group">
+    <button data-act="print" title="Print or save as PDF (Ctrl+P)">🖨 Print</button>
+    <button data-act="export-xlsx" title="Export to Excel (.xlsx)">Excel</button>
+  </div>
+  <div class="group">
     <label class="check" title="Push dependent tasks later when a predecessor moves"><input type="checkbox" id="autoSched" checked> Auto-schedule</label>
   </div>
   <div class="group right">
@@ -54,10 +58,11 @@
     <div class="menu">
       <button data-act="menu">More ▾</button>
       <div class="menu-list" hidden>
+        <button data-act="export-xlsx">Export Excel (.xlsx)</button>
         <button data-act="export-csv">Export CSV</button>
         <button data-act="export-json">Export JSON</button>
         <button data-act="import">Import JSON…</button>
-        <button data-act="print">Print / PDF</button>
+        <button data-act="print">Print / Save as PDF…</button>
         <hr>
         <button data-act="rename">Rename chart…</button>
         <button data-act="delete-chart">Delete chart…</button>
@@ -168,6 +173,23 @@
   </form>
 </dialog>
 
+<!-- print options -->
+<dialog id="printDlg">
+  <form method="dialog" id="printForm">
+    <h2>Print</h2>
+    <div class="row">
+      <label>Orientation
+        <select name="orient"><option value="landscape">Landscape</option><option value="portrait">Portrait</option></select></label>
+      <label>Paper
+        <select name="paper"><option value="letter">Letter</option><option value="a4">A4</option><option value="legal">Legal</option><option value="tabloid">Tabloid / 11×17</option></select></label>
+    </div>
+    <label class="check"><input type="checkbox" name="chart" checked> Timeline chart (whole project, fitted to the page)</label>
+    <label class="check"><input type="checkbox" name="table" checked> Task list table</label>
+    <p class="note">Tip: to make a PDF, choose <b>Save as PDF</b> (or <b>Microsoft Print to PDF</b>) as the printer.</p>
+    <menu><span class="spacer"></span><button value="cancel" formnovalidate>Cancel</button><button value="print" class="primary">Print…</button></menu>
+  </form>
+</dialog>
+
 <!-- generic prompt / info -->
 <dialog id="msgDlg">
   <form method="dialog">
@@ -178,9 +200,12 @@
   </form>
 </dialog>
 
+<div id="printView" aria-hidden="true"></div>
+<style id="pageStyle"></style>
 <input type="file" id="importFile" accept=".json,application/json" hidden>
 <div id="toast" class="toast" hidden></div>
 <script src="store.js"></script>
+<script src="xlsx.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

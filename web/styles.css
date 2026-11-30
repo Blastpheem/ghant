@@ -169,12 +169,34 @@ dialog menu { display: flex; gap: 8px; padding: 0; margin: 14px 0 0; }
 #themeBtn { width: 34px; padding: 5px 0; font-size: 15px; line-height: 1; }
 .bar .lbl { text-shadow: 0 0 3px var(--panel); }
 
+dialog select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); background: var(--input-bg); }
+
+/* ---------- print layout (built by buildPrintView) ---------- */
+#printView { display: none; }
 @media print {
-  :root[data-theme="dark"] { --bg:#fff; --panel:#fff; --line:#e3e6ee; --line2:#eef0f5; --text:#1d2433; --muted:#6b7385; --weekend:#f3f4f8; --head-bg:#fbfcfe; --link:#8a93a8; --sel:#e8eeff; --row-sel:transparent; }
-  .toolbar, .splitter, .status { display: none !important; }
-  html, body { overflow: visible; height: auto; background: #fff; }
-  .split { border: 0; margin: 0; }
-  .tl-body, .grid-body { overflow: visible; }
+  :root, :root[data-theme="dark"] { color-scheme: light !important; background: #fff !important; }
+  html, body { overflow: visible !important; height: auto !important; background: #fff !important; display: block !important; }
+  body > *:not(#printView) { display: none !important; }
+  #printView { display: block; color: #1d2433; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .pv-page { break-after: page; page-break-after: always; }
+  .pv-page:last-child { break-after: auto; page-break-after: auto; }
+  .pv-head { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 10px; border-bottom: 2px solid #1f2a44; padding-bottom: 6px; }
+  .pv-title { font-size: 18px; font-weight: 700; }
+  .pv-sub { font-size: 11px; color: #6b7385; }
+  .pv-chart { display: block; }
+  .pv-chart .m { font: 600 11px system-ui, sans-serif; fill: #1d2433; }
+  .pv-chart .d { font: 9px system-ui, sans-serif; fill: #6b7385; }
+  .pv-chart .n { font: 11px system-ui, sans-serif; fill: #1d2433; }
+  .pv-chart .n.g { font-weight: 700; }
+  .pv-chart .l { font: 9px system-ui, sans-serif; fill: #4a5263; }
+  .pv-foot { font-size: 9px; color: #6b7385; margin-top: 4px; text-align: right; }
+  .pv-table table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+  .pv-table th { background: #1f2a44; color: #fff; text-align: left; padding: 5px 6px; }
+  .pv-table td { padding: 4px 6px; border-bottom: 1px solid #e3e6ee; vertical-align: top; }
+  .pv-table tr.g td { font-weight: 700; }
+  .pv-table tr { break-inside: avoid; }
+  .pv-table .sw { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
 }
 
 /* web version: folder prompt */

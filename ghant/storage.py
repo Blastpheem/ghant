@@ -17,6 +17,7 @@ Default layout (override with the GHANT_HOME environment variable or the
 
 from __future__ import annotations
 
+import base64
 import datetime as _dt
 import json
 import os
@@ -190,11 +191,20 @@ class Workspace:
         return safe_name(new)
 
     def export(self, name: str, fmt: str, content: str) -> str:
-        if fmt not in ("csv", "json"):
-            raise ValueError("format must be csv or json")
+        """Write an export. csv/json arrive as text; xlsx arrives base64-encoded."""
+        if fmt not in ("csv", "json", "xlsx"):
+            raise ValueError("format must be csv, json or xlsx")
         stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
         path = self.paths["exports"] / f"{safe_name(name)}-{stamp}.{fmt}"
-        _atomic_write(path, content)
+        if fmt == "xlsx":
+            data = base64.b64decode(content, validate=True)
+            if not data.startswith(b"PK"):
+                raise ValueError("not an Excel file")
+            tmp = path.with_suffix(".tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+        else:
+            _atomic_write(path, content)
         return str(path)
 
     def _backup(self, path: Path, name: str) -> None:

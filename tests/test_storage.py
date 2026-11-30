@@ -45,6 +45,17 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(len(files), 1)
         self.assertNotIn("/", safe_name("a/b\\c:d"))
 
+    def test_export_xlsx_is_written_as_binary(self):
+        import base64
+        fake = b"PK\x03\x04" + b"\x00" * 40
+        path = Path(self.ws.export("Plan", "xlsx", base64.b64encode(fake).decode()))
+        self.assertEqual(path.suffix, ".xlsx")
+        self.assertEqual(path.read_bytes(), fake)
+        with self.assertRaises(ValueError):
+            self.ws.export("Plan", "xlsx", base64.b64encode(b"not a zip").decode())
+        with self.assertRaises(ValueError):
+            self.ws.export("Plan", "exe", "x")
+
     def test_rejects_bad_payload(self):
         with self.assertRaises(ValueError):
             self.ws.save_project("x", {"nope": 1})

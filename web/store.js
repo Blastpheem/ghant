@@ -76,7 +76,13 @@ function ServerStore(token) {
     async save(name, data) { const r = await api("/api/save", { name, data }); return { ...r, where: r.path }; },
     del: name => api("/api/delete", { name }),
     async rename(o, n) { return (await api("/api/rename", { old: o, new: n })).name; },
-    async exportFile(name, format, content) { return { path: (await api("/api/export", { name, format, content })).path }; },
+    async exportFile(name, format, content) {
+      if (content instanceof Uint8Array) {                 // xlsx: send as base64 text
+        let bin = ""; for (let i = 0; i < content.length; i += 0x8000) bin += String.fromCharCode(...content.subarray(i, i + 0x8000));
+        content = btoa(bin);
+      }
+      return { path: (await api("/api/export", { name, format, content })).path };
+    },
     canPickFile: false,
     async setPrefs(p) { const r = await api("/api/preferences", { preferences: p }); info.preferences = r; return r; },
     openFolder: which => api("/api/open-folder", { which }),
@@ -314,7 +320,8 @@ function BrowserStore() {
         await writeText(sub.exports, fname, content);
         return { path: `${folderName}/exports/${fname}` };
       }
-      const url = URL.createObjectURL(new Blob([content], { type: format === "csv" ? "text/csv" : "application/json" }));
+      const MIME = { csv: "text/csv", json: "application/json", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" };
+      const url = URL.createObjectURL(new Blob([content], { type: MIME[format] || "application/octet-stream" }));
       const a = Object.assign(document.createElement("a"), { href: url, download: fname });
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
