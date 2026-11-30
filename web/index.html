@@ -7,7 +7,7 @@
 <!-- Privacy guarantee: this page may only talk to the site it was loaded from.
      It cannot send your charts to any other server. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-qyzfoPNj3n8v0HKBNxT+W9bRgKsNA1Q7w1pyDZsUxNg='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
-<meta name="ghant-version" content="2026.11.30.5">
+<meta name="ghant-version" content="2026.11.30.6">
 <meta name="theme-color" content="#1f2a44">
 <link rel="manifest" href="manifest.webmanifest">
 <title>Ghant</title>
@@ -19,16 +19,17 @@
     if (t !== "dark" && t !== "light") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
     r.dataset.theme = t; })();
 </script>
-<link rel="stylesheet" href="styles.css?v=2026.11.30.5">
+<link rel="stylesheet" href="styles.css?v=2026.11.30.6">
 </head>
 <body>
 <header class="toolbar">
   <div class="brand"><img src="icon.svg" alt="" width="22" height="22"><span>Ghant</span></div>
   <div class="group">
-    <button data-act="new" title="New chart (Ctrl+Alt+N)">New</button>
+    <button data-act="new" title="New chart: template, blank or CSV (Ctrl+Alt+N)">New</button>
     <button data-act="open" title="Open chart (Ctrl+O)">Open</button>
     <button data-act="save" title="Save (Ctrl+S)">Save</button>
     <button data-act="saveas">Save as…</button>
+    <button data-act="portfolio" title="Portfolio: all your projects side by side">▦</button>
   </div>
   <div class="group">
     <button data-act="add" class="primary" title="Add task (Insert)">+ Task</button>
@@ -69,6 +70,10 @@
         <button data-act="csv-template">Download CSV template</button>
         <button data-act="print">Print / Save as PDF…</button>
         <hr>
+        <button data-act="templates">New from a template…</button>
+        <button data-act="save-template">Save as template…</button>
+        <button data-act="portfolio">Portfolio view…</button>
+        <hr>
         <button data-act="rename">Rename chart…</button>
         <button data-act="delete-chart">Delete chart…</button>
         <hr>
@@ -78,7 +83,7 @@
         <button data-act="about">Where are my files?</button>
         <hr>
         <button data-act="quit">Quit Ghant</button>
-        <div class="menu-ver" id="menuVer">Ghant version 2026.11.30.5</div>
+        <div class="menu-ver" id="menuVer">Ghant version 2026.11.30.6</div>
       </div>
     </div>
   </div>
@@ -321,6 +326,88 @@
   </form>
 </dialog>
 
+<!-- start screen -->
+<dialog id="startDlg" class="wide">
+  <form method="dialog">
+    <h2>Welcome to Ghant</h2>
+    <p class="note">How would you like to begin?</p>
+    <div class="starts">
+      <button type="button" class="startopt" data-go="template"><span class="sicon">▤</span><b>Start from a template</b><small>A ready-made plan: stage-gate launch, simple project, or one you saved</small></button>
+      <button type="button" class="startopt" data-go="blank"><span class="sicon">＋</span><b>Blank Ghant</b><small>An empty chart. Add tasks and milestones yourself</small></button>
+      <button type="button" class="startopt" data-go="csv"><span class="sicon">⇪</span><b>Upload existing CSV</b><small>Bring in a schedule from Excel or Sheets saved as CSV</small></button>
+    </div>
+    <div class="srecent-head"><h3>Recent charts</h3>
+      <span class="spacer"></span>
+      <button type="button" id="startPortfolio" class="linkbtn">▦ Portfolio view</button>
+      <button type="button" id="startOpenFile" class="linkbtn">Open a file from your computer…</button></div>
+    <div id="startRecent" class="srecent"></div>
+    <menu><label class="check"><input type="checkbox" id="startSkip"> Next time, reopen my last chart instead</label><span class="spacer"></span><button value="cancel" formnovalidate>Close</button></menu>
+  </form>
+</dialog>
+
+<!-- template picker -->
+<dialog id="tplPickDlg" class="wide">
+  <form method="dialog">
+    <h2>Start from a template</h2>
+    <h3>Built in</h3>
+    <div id="tplBuiltin" class="tcards"></div>
+    <h3>Your templates</h3>
+    <div id="tplMine" class="tcards"></div>
+    <menu><span class="spacer"></span><button value="cancel" formnovalidate>Cancel</button></menu>
+  </form>
+</dialog>
+
+<!-- template setup -->
+<dialog id="tplSetupDlg">
+  <form method="dialog" id="tplSetupForm">
+    <h2 id="tplSetupTitle">New project from template</h2>
+    <div class="row">
+      <label>Project name <input name="projectName" placeholder="e.g. Spring Hydration Launch" autocomplete="off"></label>
+      <label>SKU <input name="sku" autocomplete="off"></label>
+    </div>
+    <div class="row">
+      <label>Plan from
+        <select name="mode"><option value="launch" id="tplModeLaunch">Launch date (count backwards)</option><option value="start">Start date (count forwards)</option></select></label>
+      <label><span id="tplDateLabel">Launch date</span> <input type="date" name="date" required></label>
+    </div>
+    <label class="check" id="tplKeepOwners"><input type="checkbox" name="keepOwners"> Keep the owners saved in the template</label>
+    <p class="note" id="tplPreview"></p>
+    <p class="note">Every task keeps its length in working days and its links. Progress, status and risks start fresh.</p>
+    <menu><span class="spacer"></span><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Create project</button></menu>
+  </form>
+</dialog>
+
+<!-- save as template -->
+<dialog id="saveTplDlg">
+  <form method="dialog" id="saveTplForm">
+    <h2>Save as template</h2>
+    <p class="note">Saves this chart's tasks, phases, gates, links and lengths so you can start new projects from it. Progress, status and risks are left out.</p>
+    <label>Template name <input name="tname" required autocomplete="off"></label>
+    <label>Description <input name="tdesc" placeholder="What is this plan for?" autocomplete="off"></label>
+    <label class="check"><input type="checkbox" name="keepOwners"> Keep owners (good for a team that runs the same plan)</label>
+    <menu><span class="spacer"></span><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Save template</button></menu>
+  </form>
+</dialog>
+
+<!-- portfolio -->
+<dialog id="portDlg" class="full">
+  <form method="dialog">
+    <div class="port-head"><h2>Portfolio</h2><span class="muted" id="portCount"></span><span class="spacer"></span>
+      <button type="button" id="portAdd">Add project files…</button>
+      <button type="button" id="portRefresh">Refresh</button>
+      <button type="button" id="portCsv">Export CSV</button>
+      <button value="cancel" formnovalidate>Close</button></div>
+    <p class="note">Every chart you've saved or opened on this computer. Click a row to open it. Health: <b>Late</b> means the critical path runs past launch; <b>At risk</b> means a task is off track or past due.</p>
+    <input type="file" id="portFiles" accept=".json,application/json" multiple hidden>
+    <div class="port-wrap"><table class="port">
+      <thead><tr><th data-k="name">Project</th><th data-k="gate">Gate</th><th data-k="launch">Launch</th><th data-k="health">Health</th><th data-k="progress">Progress</th>
+        <th data-k="off" class="num">Off track</th><th data-k="due" class="num">Past due</th><th data-k="risks" class="num">Risks</th>
+        <th data-k="slip" class="num" title="Finish date vs. the active baseline, in working days">Slip</th><th data-k="buffer" class="num" title="Working days of slack before launch">Slack</th>
+        <th data-k="updated">Updated</th><th class="ptl">Timeline <small class="muted" id="portRange"></small></th></tr></thead>
+      <tbody id="portBody"></tbody></table></div>
+  </form>
+</dialog>
+
 <!-- print options -->
 <dialog id="printDlg">
   <form method="dialog" id="printForm">
@@ -354,9 +441,10 @@
 <input type="file" id="csvFile" accept=".csv,.tsv,.txt,text/csv" hidden>
 <input type="file" id="importFile" accept=".json,application/json" hidden>
 <div id="toast" class="toast" hidden></div>
-<script src="store.js?v=2026.11.30.5"></script>
-<script src="xlsx.js?v=2026.11.30.5"></script>
-<script src="csvimport.js?v=2026.11.30.5"></script>
-<script src="app.js?v=2026.11.30.5"></script>
+<script src="store.js?v=2026.11.30.6"></script>
+<script src="xlsx.js?v=2026.11.30.6"></script>
+<script src="csvimport.js?v=2026.11.30.6"></script>
+<script src="templates.js?v=2026.11.30.6"></script>
+<script src="app.js?v=2026.11.30.6"></script>
 </body>
 </html>

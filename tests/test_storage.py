@@ -56,6 +56,18 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.ws.export("Plan", "exe", "x")
 
+    def test_user_templates_and_peek(self):
+        self.ws.save_template("NPI launch", {"tasks": [], "template": {"description": "Standard plan"}})
+        self.assertEqual([t["name"] for t in self.ws.list_user_templates()], ["NPI launch"])
+        self.assertEqual(self.ws.list_user_templates()[0]["description"], "Standard plan")
+        self.assertEqual(self.ws.load_template("NPI launch")["template"]["description"], "Standard plan")
+        self.ws.delete_template("NPI launch")
+        self.assertEqual(self.ws.list_user_templates(), [])
+        self.ws.save_project("A", {"tasks": []})
+        self.ws.save_project("B", {"tasks": []})
+        self.ws.load_project("A", touch=False)                   # peek does not reorder recent
+        self.assertEqual(self.ws.settings["recent"][0], "B")
+
     def test_rejects_bad_payload(self):
         with self.assertRaises(ValueError):
             self.ws.save_project("x", {"nope": 1})

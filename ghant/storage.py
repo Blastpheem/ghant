@@ -143,10 +143,45 @@ class Workspace:
     def list_templates(self) -> list[str]:
         return [f.name[: -len(PROJECT_EXT)] for f in sorted(self.paths["templates"].glob("*" + PROJECT_EXT))]
 
-    def load_project(self, name: str) -> dict:
+    def load_project(self, name: str, touch: bool = True) -> dict:
         data = json.loads(self._project_path(name).read_text(encoding="utf-8"))
-        self._touch_recent(safe_name(name))
+        if touch:
+            self._touch_recent(safe_name(name))
         return data
+
+    # ---------- the person's own templates (templates/ folder) ----------
+    def _template_path(self, name: str) -> Path:
+        p = (self.paths["templates"] / (safe_name(name) + PROJECT_EXT)).resolve()
+        if p.parent != self.paths["templates"].resolve():
+            raise ValueError("invalid template name")
+        return p
+
+    def list_user_templates(self) -> list[dict]:
+        out = []
+        for f in sorted(self.paths["templates"].glob("*" + PROJECT_EXT)):
+            name = f.name[: -len(PROJECT_EXT)]
+            if name == "Sample Project":
+                continue
+            try:
+                d = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            t = d.get("template") or {}
+            out.append({"name": name, "description": t.get("description", ""), "saved": t.get("saved", ""),
+                        "tasks": len(d.get("tasks") or [])})
+        return out
+
+    def save_template(self, name: str, data: dict) -> dict:
+        if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
+            raise ValueError("template must be an object with a 'tasks' list")
+        path = self._template_path(name)
+        _atomic_write(path, json.dumps(data, indent=2))
+        return {"name": safe_name(name)}
+
+    def delete_template(self, name: str) -> None:
+        path = self._template_path(name)
+        if path.exists():
+            path.unlink()
 
     def load_template(self, name: str) -> dict:
         p = (self.paths["templates"] / (safe_name(name) + PROJECT_EXT)).resolve()

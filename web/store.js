@@ -76,7 +76,12 @@ function ServerStore(token) {
     info: () => info,
     list: () => api("/api/projects"),
     load: name => api("/api/project?name=" + encodeURIComponent(name)),
+    peek: name => api("/api/project?peek=1&name=" + encodeURIComponent(name)),
     loadTemplate: name => api("/api/template?name=" + encodeURIComponent(name)),
+    async listUserTemplates() { return (await api("/api/templates")).templates; },
+    loadUserTemplate: name => api("/api/template?name=" + encodeURIComponent(name)),
+    saveUserTemplate: (name, data) => api("/api/template/save", { name, data }),
+    deleteUserTemplate: name => api("/api/template/delete", { name }),
     async save(name, data) { const r = await api("/api/save", { name, data }); return { ...r, where: r.path }; },
     del: name => api("/api/delete", { name }),
     async rename(o, n) { return (await api("/api/rename", { old: o, new: n })).name; },
@@ -99,7 +104,7 @@ function ServerStore(token) {
 // ===================================================================== browser mode
 function idb() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open("ghant", 2);
+    const r = indexedDB.open("ghant", 3);
     r.onupgradeneeded = e => {
       const db = r.result;
       if (e.oldVersion < 1) {
@@ -109,6 +114,8 @@ function idb() {
       }
       // charts the user saved as a file somewhere on their computer (Save as...)
       if (e.oldVersion < 2) db.createObjectStore("files", { keyPath: "id" });
+      // the person's own templates (when no folder is connected)
+      if (e.oldVersion < 3) db.createObjectStore("templates", { keyPath: "name" });
     };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
@@ -255,6 +262,47 @@ function BrowserStore() {
       }
       return { projects, templates };
     },
+    // read a saved chart without marking it as the one last opened (portfolio, start screen)
+    async peek(name) {
+      name = safeName(name);
+      if (folderState === "connected") return JSON.parse(await readText(sub.projects, name + EXT));
+      const rec = await tx(db, "projects", "readonly", s => s.get(name));
+      if (!rec) throw new Error("not found");
+      return rec.data;
+    },
+    // ---- the person's own templates: the templates/ folder when one is connected, else this browser
+    async listUserTemplates() {
+      const out = [];
+      if (folderState === "connected") {
+        for await (const [n, h] of sub.templates.entries()) {
+          if (h.kind !== "file" || !n.endsWith(EXT) || n === "Sample Project" + EXT) continue;
+          let d = {}; try { d = JSON.parse(await (await h.getFile()).text()); } catch { continue; }
+          out.push({ name: n.slice(0, -EXT.length), description: d.template?.description || "", saved: d.template?.saved || "", tasks: (d.tasks || []).length });
+        }
+      } else {
+        for (const r of await tx(db, "templates", "readonly", s => s.getAll()))
+          out.push({ name: r.name, description: r.data?.template?.description || "", saved: r.saved, tasks: (r.data?.tasks || []).length });
+      }
+      return out.sort((a, b) => a.name.localeCompare(b.name));
+    },
+    async loadUserTemplate(name) {
+      name = safeName(name);
+      if (folderState === "connected") return JSON.parse(await readText(sub.templates, name + EXT));
+      const r = await tx(db, "templates", "readonly", s => s.get(name));
+      if (!r) throw new Error("template not found");
+      return r.data;
+    },
+    async saveUserTemplate(name, data) {
+      name = safeName(name);
+      if (folderState === "connected") await writeText(sub.templates, name + EXT, JSON.stringify(data, null, 2));
+      else await tx(db, "templates", "readwrite", s => s.put({ name, data, saved: nowIso() }));
+      return { name };
+    },
+    async deleteUserTemplate(name) {
+      name = safeName(name);
+      if (folderState === "connected") await sub.templates.removeEntry(name + EXT).catch(() => {});
+      else await tx(db, "templates", "readwrite", s => s.delete(name));
+    },
     async load(name) {
       name = safeName(name);
       let data;
@@ -332,7 +380,7 @@ function BrowserStore() {
       return { downloaded: fname };
     },
     // ---- charts saved as files anywhere on the computer (Save as… / Open file…) ----
-    canPickFile: filePickSupported,
+    get canPickFile() { return typeof window.showSaveFilePicker === "function"; },
     async pickSaveFile(suggested) {
       let startIn = "documents";
       if (folderState === "connected") startIn = sub.projects;

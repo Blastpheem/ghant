@@ -2,10 +2,10 @@
    Only the app's own files are cached. Charts are never sent anywhere.
    Always asks the site for the newest copy first (so updates arrive straight away),
    and falls back to the saved copy only when offline. */
-const VERSION = "2026.11.30.5";
+const VERSION = "2026.11.30.6";
 const CACHE = "ghant-" + VERSION;
 const FILES = ["./", "index.html", "styles.css?v=" + VERSION, "store.js?v=" + VERSION, "xlsx.js?v=" + VERSION,
-  "csvimport.js?v=" + VERSION, "app.js?v=" + VERSION, "icon.svg", "manifest.webmanifest"];
+  "csvimport.js?v=" + VERSION, "templates.js?v=" + VERSION, "app.js?v=" + VERSION, "icon.svg", "manifest.webmanifest"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting()));

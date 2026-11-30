@@ -1530,6 +1530,361 @@ $("#bulkDup").addEventListener("click", duplicateSelected);
 $("#bulkDel").addEventListener("click", deleteSelected);
 $("#bulkClear").addEventListener("click", () => select(null));
 
+// ---------------------------------------------------------------- run code against another chart (templates, portfolio)
+function withProject(p, fn) {
+  const prev = S.project, prevRev = S.rev;
+  S.project = p; S.rev = (S.rev || 0) + 1000;
+  try { return fn(); } finally { S.project = prev; S.rev = prevRev + 1; }
+}
+const clone = o => JSON.parse(JSON.stringify(o));
+function myCalendar() { return normCalendar(S.info?.preferences?.defaultCalendar); }
+
+// ---------------------------------------------------------------- templates
+// A built-in template (rows of name / working days / function / links) laid out on the working-day calendar.
+function builtinData(def) {
+  const p = { name: def.name, tasks: [], header: { ...blankHeader(), ...(def.header || {}) }, calendar: myCalendar() };
+  return withProject(p, () => {
+    const base = nextWork(dnum("2027-01-04"));
+    let phase = null, launchId = null;
+    for (const [id, name, days, func, deps, o = {}] of def.rows) {
+      if (o.phase) { phase = id; p.tasks.push({ id, name, group: true, start: dstr(base), end: dstr(base), parent: null, deps: [], func, gate: o.gate || "", color: def.colors[func] || "#64748b" }); continue; }
+      if (o.top) phase = null;
+      const t = { id, name, milestone: days === 0, start: dstr(base), end: dstr(base), parent: phase, func, gate: o.gate || (phase && p.tasks.find(x => x.id === phase).gate) || "",
+        color: days === 0 ? "#e0a100" : def.colors[func] || "#4f7cff", deps: [], depMeta: {}, _days: days };
+      for (const tok of deps.split(/\s+/).filter(Boolean)) {
+        const [ref, how] = tok.split(":");
+        t.deps.push(ref);
+        const m = (how || "").match(/^(FS|SS)([+-]\d+)?$/);
+        if (m && (m[1] === "SS" || m[2])) t.depMeta[ref] = { type: m[1], lag: Number(m[2] || 0) };
+      }
+      if (o.launch) launchId = id;
+      p.tasks.push(t);
+    }
+    for (const t of p.tasks) {                         // forward pass: each task starts when its links allow
+      if (t.group) continue;
+      const s = t.deps.length ? nextWork(needOf(t)) : base;
+      t.start = dstr(s); t.end = dstr(t.milestone ? s : endFromDur(s, t._days)); delete t._days;
+    }
+    for (const t of p.tasks) if (t.group) { const [s, e] = span(t); t.start = dstr(s); t.end = dstr(e); }
+    if (launchId) p.header.launchDate = byId(launchId).start;
+    p.template = { anchor: def.anchor, launchTask: launchId, description: def.description, builtin: def.id };
+    return p;
+  });
+}
+function launchTaskOf(p) {
+  const L = p.header?.launchDate;
+  return p.tasks.find(t => t.id === p.template?.launchTask) ||
+    p.tasks.find(t => t.milestone && L && t.start === L) ||
+    p.tasks.find(t => t.milestone && /launch|on.?shelf|go.?live|release/i.test(t.name)) || null;
+}
+// Move a template's plan so its launch lands on `date` (mode "launch") or so it starts on `date` (mode "start"),
+// keeping every task's working-day length and spacing.
+function scheduleTemplate(tpl, mode, date, { keepOwners = false } = {}) {
+  const p = normalize(clone(tpl));
+  p.calendar = myCalendar();
+  return withProject(p, () => {
+    const real = p.tasks.filter(t => !t.group);
+    if (!real.length) return p;
+    const lt = launchTaskOf(p);
+    const oldAnchor = mode === "launch" && (lt || p.header.launchDate) ? dnum(lt ? lt.start : p.header.launchDate) : Math.min(...real.map(t => dnum(t.start)));
+    const lo = Math.min(oldAnchor, ...real.map(t => dnum(t.start))) - 30, hi = Math.max(oldAnchor, ...real.map(t => dnum(t.end))) + 30;
+    const ord = new Map(); let c = 0;
+    for (let n = lo; n <= hi; n++) { if (isWork(n)) c++; ord.set(n, c); }
+    const O = n => ord.get(nextWork(n)) ?? 0;
+    const plan = real.map(t => ({ t, off: O(dnum(t.start)) - O(oldAnchor), dur: t.milestone ? 0 : workDur(dnum(t.start), dnum(t.end)) }));
+    const newAnchor = nextWork(dnum(date));
+    for (const { t, off, dur } of plan) {
+      const s = addWork(newAnchor, off);
+      t.start = dstr(s); t.end = dstr(t.milestone ? s : endFromDur(s, Math.max(1, dur)));
+    }
+    for (const t of p.tasks) {
+      t.progress = 0; t.status = "On Track"; t.risk = ""; t.collapsed = false;
+      if (!keepOwners) t.owner = "";
+    }
+    p.baselines = []; p.baselineId = null;
+    const lt2 = launchTaskOf(p);
+    p.header = { ...blankHeader(), description: p.header?.description || "", channels: p.header?.channels || [],
+      launchDate: mode === "launch" ? dstr(newAnchor) : lt2 ? lt2.start : "" };
+    delete p.template; delete p.saved; delete p.zoom;
+    return p;
+  });
+}
+const planSpan = p => { const r = p.tasks.filter(t => !t.group); return r.length ? [Math.min(...r.map(t => dnum(t.start))), Math.max(...r.map(t => dnum(t.end)))] : null; };
+
+let tplChosen = null;           // { name, data, kind: "builtin" | "yours" }
+async function openTemplatePicker() {
+  const mine = await store.listUserTemplates().catch(() => []);
+  const card = (kind, key, name, desc, extra = "") => `<button type="button" class="tcard" data-kind="${kind}" data-key="${esc(key)}">
+      <span class="tname">${esc(name)}</span><span class="tdesc">${esc(desc)}</span>${extra}</button>`;
+  $("#tplBuiltin").innerHTML = window.GhantTemplates.map(d => card("builtin", d.id, d.name, d.description)).join("");
+  $("#tplMine").innerHTML = mine.length ? mine.map(t => `<div class="tcard-wrap">${card("yours", t.name, t.name, t.description || `${t.tasks} tasks`)}` +
+    `<button type="button" class="chip-x tdel" data-del="${esc(t.name)}" title="Delete this template">×</button></div>`).join("")
+    : `<p class="muted">None yet. Open any chart and use <b>More → Save as template…</b> to reuse its tasks, links and durations.</p>`;
+  $("#tplPickDlg").returnValue = ""; $("#tplPickDlg").showModal();
+}
+$("#tplPickDlg").addEventListener("click", async e => {
+  const del = e.target.closest("[data-del]");
+  if (del) {
+    if (await ask("Delete template?", `Delete your template “${esc(del.dataset.del)}”? Charts made from it are not affected.`, { ok: "Delete" })) {
+      await store.deleteUserTemplate(del.dataset.del); toast("Template deleted");
+    }
+    if (!$("#tplPickDlg").open) openTemplatePicker(); else openTemplatePicker();
+    return;
+  }
+  const c = e.target.closest(".tcard"); if (!c) return;
+  $("#tplPickDlg").close();
+  try {
+    if (c.dataset.kind === "builtin") {
+      const def = window.GhantTemplates.find(d => d.id === c.dataset.key);
+      if (def.example) { if (await confirmDiscard()) { await loadProject("Sample Project", true); S.dirty = false; updateTitle(); } return; }
+      tplChosen = { name: def.name, data: builtinData(def), kind: "builtin" };
+    } else {
+      tplChosen = { name: c.dataset.key, data: await store.loadUserTemplate(c.dataset.key), kind: "yours" };
+    }
+    openTemplateSetup();
+  } catch (err) { toast("Couldn't open that template: " + err.message, true); }
+});
+function openTemplateSetup() {
+  const f = $("#tplSetupForm"), d = tplChosen.data;
+  const hasLaunch = !!(launchTaskOf(normalize(clone(d))) || d.header?.launchDate);
+  $("#tplSetupTitle").textContent = `New project from “${tplChosen.name}”`;
+  f.projectName.value = ""; f.sku.value = "";
+  $("#tplModeLaunch").hidden = !hasLaunch;
+  f.mode.value = hasLaunch && d.template?.anchor !== "start" ? "launch" : "start";
+  const len = (() => { const sp = withProject(normalize(clone(d)), () => planSpan(S.project)); return sp ? sp[1] - sp[0] : 60; })();
+  f.date.value = f.mode.value === "launch" ? dstr(nextWork(todayN() + len + 14)) : dstr(nextWork(todayN()));
+  const owners = d.tasks.some(t => t.owner);
+  $("#tplKeepOwners").hidden = !owners; f.keepOwners.checked = false;
+  tplPreview();
+  $("#tplSetupDlg").returnValue = ""; $("#tplSetupDlg").showModal();
+  setTimeout(() => f.projectName.focus(), 30);
+}
+function tplPreview() {
+  const f = $("#tplSetupForm");
+  $("#tplDateLabel").textContent = f.mode.value === "launch" ? "Launch date" : "Start date";
+  if (!f.date.value) { $("#tplPreview").textContent = ""; return; }
+  const p = scheduleTemplate(tplChosen.data, f.mode.value, f.date.value);
+  const sp = withProject(p, () => planSpan(p));
+  if (!sp) { $("#tplPreview").textContent = ""; return; }
+  const weeks = Math.round((sp[1] - sp[0]) / 7);
+  const n = p.tasks.filter(t => !t.group).length;
+  let msg = `${n} tasks · runs <b>${fmtLong(sp[0])}</b> → <b>${fmtLong(sp[1])}</b> (about ${weeks} weeks)` +
+    (p.header.launchDate ? ` · launch <b>${fmtLong(dnum(p.header.launchDate))}</b>` : "");
+  if (sp[0] < todayN()) msg += `<br><span class="bad">⚠ That would have started ${fmtLong(sp[0])}, which has already passed. Pick a later launch date, or plan to shorten some tasks.</span>`;
+  $("#tplPreview").innerHTML = msg;
+}
+$("#tplSetupForm").addEventListener("input", tplPreview);
+$("#tplSetupForm").addEventListener("change", tplPreview);
+$("#tplSetupDlg").addEventListener("close", async () => {
+  if ($("#tplSetupDlg").returnValue !== "ok" || !tplChosen) return;
+  const f = $("#tplSetupForm");
+  if (!(await confirmDiscard())) return;
+  const p = scheduleTemplate(tplChosen.data, f.mode.value, f.date.value || dstr(todayN()), { keepOwners: f.keepOwners.checked });
+  p.header.projectName = f.projectName.value.trim() || tplChosen.name;
+  p.header.sku = f.sku.value.trim();
+  p.header.lastUpdate = dstr(todayN());
+  S.project = p;
+  S.project.name = store.safeName(p.header.projectName);
+  S.saved = false; S.dirty = true; S.sel = null; S.selSet = new Set(); S.undo = []; S.redo = []; S.file = null; S.fileNeedsPerm = false;
+  render(); showPaths(); setHeaderOpen(true);
+  const sp = planSpan(p); if (sp) scrollToDay(sp[0]);
+  toast(`Created “${p.header.projectName}” from the template. Click Save to keep it`);
+});
+$("#tplSetupForm").addEventListener("keydown", e => {
+  if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); $("#tplSetupDlg").close("ok"); }
+});
+// save the open chart's tasks, links and durations as a reusable template
+async function saveAsTemplate() {
+  if (!S.project.tasks.length) return toast("Add some tasks first", true);
+  const f = $("#saveTplForm");
+  f.tname.value = S.project.header?.projectName ? `${S.project.header.projectName} template` : "My template";
+  f.tdesc.value = ""; f.keepOwners.checked = false;
+  $("#saveTplDlg").returnValue = ""; $("#saveTplDlg").showModal();
+  setTimeout(() => f.tname.select(), 30);
+}
+$("#saveTplDlg").addEventListener("close", async () => {
+  if ($("#saveTplDlg").returnValue !== "ok") return;
+  const f = $("#saveTplForm"), name = f.tname.value.trim();
+  if (!name) return;
+  const d = clone(S.project);
+  for (const t of d.tasks) { t.progress = 0; t.status = "On Track"; t.risk = ""; t.collapsed = false; if (!f.keepOwners.checked) t.owner = ""; }
+  const lt = launchTaskOf(S.project);
+  const data = { name, schema: 1, tasks: d.tasks, calendar: d.calendar, lists: f.keepOwners.checked ? d.lists : { ...d.lists, owners: [] },
+    header: { ...blankHeader(), lastUpdate: "", description: d.header?.description || "", channels: d.header?.channels || [], launchDate: d.header?.launchDate || "" },
+    template: { description: f.tdesc.value.trim(), saved: localIsoNow(), anchor: d.header?.launchDate ? "launch" : "start", launchTask: lt ? lt.id : null } };
+  try {
+    const exists = (await store.listUserTemplates()).some(t => t.name.toLowerCase() === store.safeName(name).toLowerCase());
+    if (exists && !(await ask("Replace template?", `You already have a template called “${esc(name)}”. Replace it?`, { ok: "Replace" }))) return;
+    await store.saveUserTemplate(name, data);
+    toast(`Saved template “${name}”. Find it under New → Start from a template`);
+  } catch (err) { toast("Couldn't save the template: " + err.message, true); }
+});
+
+// ---------------------------------------------------------------- start screen (shown when Ghant opens, and for New)
+async function recentCharts() {
+  const out = [];
+  if (BROWSER) for (const r of await store.fileRecords().catch(() => [])) out.push({ kind: "file", id: r.id, name: r.header?.projectName || r.data?.header?.projectName || r.name, file: r.fileName, modified: String(r.modified || "") });
+  for (const p of (await store.list().catch(() => ({ projects: [] }))).projects) out.push({ kind: "store", id: p.name, name: p.name, file: "", modified: String(p.modified || "") });
+  return out.sort((a, b) => b.modified.localeCompare(a.modified));
+}
+async function openStart() {
+  const rec = await recentCharts();
+  $("#startRecent").innerHTML = rec.length ? rec.slice(0, 8).map(r =>
+    `<button type="button" class="srec" data-kind="${r.kind}" data-id="${esc(r.id)}"><span>${r.kind === "file" ? "📄" : "💾"} ${esc(r.name)}${r.file ? ` <small class="muted">${esc(r.file)}</small>` : ""}</span><small class="muted">${esc(r.modified.replace("T", " ").slice(0, 16))}</small></button>`).join("")
+    : `<p class="muted">Nothing saved yet. Your recent charts will show here.</p>`;
+  $("#startOpenFile").hidden = !BROWSER;
+  $("#startSkip").checked = !!S.info?.preferences?.skipStart;
+  $("#startDlg").returnValue = ""; $("#startDlg").showModal();
+}
+$("#startDlg").addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const go = b.dataset.go, r = b.closest(".srec");
+  if (!go && !r && b.id !== "startOpenFile" && b.id !== "startPortfolio") return;
+  $("#startDlg").close();
+  if (go === "template") return openTemplatePicker();
+  if (go === "blank") { if (await confirmDiscard()) newChart(); return; }
+  if (go === "csv") return openCsvPicker();
+  if (b.id === "startPortfolio") return openPortfolio();
+  if (b.id === "startOpenFile") { if (await confirmDiscard()) await openFromComputer(); return; }
+  if (r) {
+    if (!(await confirmDiscard())) return;
+    try {
+      if (r.dataset.kind === "file") await openFileRecord(await store.fileRecord(r.dataset.id), true);
+      else await loadProject(r.dataset.id);
+    } catch (err) { toast("Couldn't open: " + err.message, true); }
+  }
+});
+$("#startSkip").addEventListener("change", e => prefs({ skipStart: e.target.checked }));
+
+// ---------------------------------------------------------------- portfolio: every saved project in one view
+let portRows = [], portSort = { key: "launch", dir: 1 }, portExtra = [];
+function projectMetrics(data, src) {
+  const p = normalize(clone(data));
+  return withProject(p, () => {
+    const h = p.header, real = p.tasks.filter(t => !t.group), live = real.filter(t => t.status !== "Not Required");
+    const L = h.launchDate ? dnum(h.launchDate) : null;
+    let w = 0, pr = 0;
+    for (const t of live) { const [s, e] = span(t); const d = t.milestone ? 1 : Math.max(1, workDur(s, e)); w += d; pr += d * t.progress; }
+    const open = live.filter(t => t.status !== "Complete").sort((a, b) => dnum(a.start) - dnum(b.start));
+    const gate = (open.find(t => t.gate) || [...live].reverse().find(t => t.gate) || {}).gate || "";
+    const off = live.filter(t => t.status === "Off Track").length, due = real.filter(isPastDue).length, risks = real.filter(t => t.risk).length;
+    const ci = live.length ? criticalInfo() : null;
+    const B = activeBaseline();
+    let slip = null;
+    if (B) { const ends = real.map(t => B.tasks[t.id]).filter(Boolean).map(b => dnum(b.end)); const sp = planSpan(p);
+      if (ends.length && sp) { const be = Math.max(...ends), ae = sp[1]; slip = ae === be ? 0 : ae > be ? workDur(be + 1, ae) : -workDur(ae + 1, be); } }
+    const sp = planSpan(p);
+    const allDone = live.length && live.every(t => t.status === "Complete");
+    const health = allDone ? "Complete" : (L != null && ci && ci.toLaunch && ci.buffer < 0) ? "Late" : (off || due) ? "At risk" : "On track";
+    return { src, name: h.projectName || p.name || "Untitled", sku: h.sku, launch: L, gate, progress: w ? Math.round(pr / w) : 0,
+      total: real.length, off, due, risks, slip, baseline: B ? B.name : "", buffer: ci && ci.toLaunch ? ci.buffer : null,
+      updated: h.lastUpdate || (p.saved || "").slice(0, 10), start: sp ? sp[0] : null, end: sp ? sp[1] : null, health,
+      channels: h.channels.join(", ") };
+  });
+}
+async function gatherPortfolio() {
+  const rows = [], seen = new Set();
+  const cur = S.project.tasks.length ? S.project : null;
+  if (BROWSER) for (const r of await store.fileRecords().catch(() => [])) {
+    let data = null; try { data = await store.readFile(r, false); } catch { /* use the copy */ }
+    data = data || r.data; if (!data) continue;
+    if (S.file && S.file.id === r.id) data = S.project;
+    seen.add("file:" + r.id);
+    rows.push(projectMetrics(data, { kind: "file", id: r.id, label: r.fileName }));
+  }
+  for (const p of (await store.list().catch(() => ({ projects: [] }))).projects) {
+    let data; try { data = await store.peek(p.name); } catch { continue; }
+    if (!S.file && S.saved && S.project.name === p.name) data = S.project;
+    rows.push(projectMetrics(data, { kind: "store", id: p.name, label: BROWSER ? (S.info.folder.state === "connected" ? "in your folder" : "in this browser") : "saved" }));
+  }
+  for (const x of portExtra) rows.push(projectMetrics(x.data, { kind: "extra", id: x.id, label: x.label }));
+  if (cur && !S.saved) rows.unshift(projectMetrics(S.project, { kind: "current", id: "", label: "open now, not saved" }));
+  return rows;
+}
+async function openPortfolio() {
+  $("#portBody").innerHTML = `<tr><td colspan="12" class="muted">Gathering your projects…</td></tr>`;
+  $("#portDlg").returnValue = ""; $("#portDlg").showModal();
+  portRows = await gatherPortfolio();
+  renderPortfolio();
+}
+const healthCls = h => ({ "Complete": "complete", "On track": "ontrack", "At risk": "atrisk", "Late": "offtrack" })[h];
+function renderPortfolio() {
+  const k = portSort.key, dir = portSort.dir;
+  const val = r => k === "health" ? ["Late", "At risk", "On track", "Complete"].indexOf(r.health) : r[k] ?? (typeof r[k] === "number" ? -1e9 : "");
+  const rows = [...portRows].sort((a, b) => { const x = val(a), y = val(b);
+    return (x == null || x === "" ? 1 : y == null || y === "" ? -1 : x < y ? -1 : x > y ? 1 : 0) * dir; });
+  $("#portCount").textContent = `${rows.length} project${rows.length === 1 ? "" : "s"}`;
+  const ts = rows.flatMap(r => [r.start, r.end, r.launch]).filter(v => v != null);
+  const t0 = todayN(), lo = Math.min(t0, ...ts) - 7, hi = Math.max(t0, ...ts) + 7, pct = n => ((n - lo) / (hi - lo) * 100).toFixed(2) + "%";
+  document.querySelectorAll("#portDlg th[data-k]").forEach(th => th.dataset.sort = th.dataset.k === k ? (dir > 0 ? "asc" : "desc") : "");
+  $("#portBody").innerHTML = rows.length ? rows.map((r, i) => {
+    const dTo = r.launch != null ? r.launch - t0 : null;
+    return `<tr data-i="${portRows.indexOf(r)}" tabindex="0" title="Open ${esc(r.name)}">
+      <td><b>${esc(r.name)}</b>${r.sku ? `<br><small class="muted">SKU ${esc(r.sku)}</small>` : ""}<br><small class="muted">${esc(r.src.label || "")}</small></td>
+      <td>${r.gate ? `<span class="gate g-${GATES.includes(r.gate) ? r.gate.toLowerCase().replace(/[^a-z0-9]/g, "") : "custom"}">${esc(r.gate)}</span>` : ""}</td>
+      <td>${r.launch != null ? `${fmtShort(dstr(r.launch))}<br><small class="muted">${dTo > 0 ? `in ${dTo} days` : dTo === 0 ? "today" : `${-dTo} days ago`}</small>` : `<span class="muted">—</span>`}</td>
+      <td><span class="st st-${healthCls(r.health)}">${r.health}</span></td>
+      <td><div class="pbar"><i style="width:${r.progress}%"></i></div><small>${r.progress}%</small></td>
+      <td class="num${r.off ? " bad" : ""}">${r.off}</td><td class="num${r.due ? " bad" : ""}">${r.due}</td><td class="num">${r.risks ? "⚠ " + r.risks : 0}</td>
+      <td class="num ${r.slip > 0 ? "bad" : r.slip < 0 ? "good" : ""}" title="${esc(r.baseline ? "vs. baseline " + r.baseline : "No baseline saved")}">${r.slip == null ? `<span class="muted">—</span>` : slipText(r.slip)}</td>
+      <td class="num ${r.buffer < 0 ? "bad" : ""}" title="Working days of slack before launch">${r.buffer == null ? `<span class="muted">—</span>` : r.buffer < 0 ? `${r.buffer}d` : `${r.buffer}d`}</td>
+      <td><small>${r.updated ? fmtShort(r.updated) : ""}</small></td>
+      <td class="ptl">${r.start != null ? `<div class="ptrack"><span class="ptoday" style="left:${pct(t0)}"></span>
+        <span class="pspan h-${healthCls(r.health)}" style="left:${pct(r.start)};width:calc(${pct(r.end + 1)} - ${pct(r.start)})"></span>
+        ${r.launch != null ? `<span class="plaunch" style="left:${pct(r.launch)}" title="Launch ${fmtShort(dstr(r.launch))}"></span>` : ""}</div>` : ""}</td></tr>`;
+  }).join("") : `<tr><td colspan="12" class="muted">No saved projects yet. Save a chart, or use <b>Add project files…</b> to bring some in.</td></tr>`;
+  $("#portRange").textContent = rows.length ? `${fmtShort(dstr(lo + 7))} – ${fmtShort(dstr(hi - 7))}` : "";
+}
+$("#portDlg").addEventListener("click", async e => {
+  const th = e.target.closest("th[data-k]");
+  if (th) { portSort = { key: th.dataset.k, dir: portSort.key === th.dataset.k ? -portSort.dir : (["name", "gate", "health"].includes(th.dataset.k) ? 1 : th.dataset.k === "launch" ? 1 : -1) }; renderPortfolio(); return; }
+  const tr = e.target.closest("tr[data-i]");
+  if (tr) openFromPortfolio(portRows[Number(tr.dataset.i)]);
+});
+$("#portDlg").addEventListener("keydown", e => { const tr = e.target.closest("tr[data-i]"); if (tr && e.key === "Enter") openFromPortfolio(portRows[Number(tr.dataset.i)]); });
+async function openFromPortfolio(r) {
+  $("#portDlg").close();
+  if (r.src.kind === "current") return;
+  if (!(await confirmDiscard())) return;
+  try {
+    if (r.src.kind === "file") await openFileRecord(await store.fileRecord(r.src.id), true);
+    else if (r.src.kind === "store") await loadProject(r.src.id);
+    else { const x = portExtra.find(e => e.id === r.src.id); showChart(x.data); S.project.name = null; S.saved = false; S.dirty = true; S.file = null; updateTitle(); showPaths();
+      toast("Opened a copy. Use Save as to keep it"); }
+  } catch (err) { toast("Couldn't open: " + err.message, true); }
+}
+$("#portAdd").addEventListener("click", async () => {
+  if (BROWSER && store.canPickFile && window.showOpenFilePicker) {
+    const keepLast = localStorage.getItem("ghant.last");
+    let hs; try { hs = await window.showOpenFilePicker({ id: "ghant-file", multiple: true, types: [{ description: "Ghant chart", accept: { "application/json": [".json"] } }] }); }
+    catch { return; }
+    for (const h of hs) {
+      let rec = null;
+      for (const r of await store.fileRecords()) if (await r.handle?.isSameEntry?.(h).catch(() => false)) { rec = r; break; }
+      try { const data = JSON.parse(await (await h.getFile()).text()); await store.rememberFile(rec || store.newFileRecord(h), normalize(data)); }
+      catch { toast(`${h.name} isn't a Ghant chart`, true); }
+    }
+    try { if (keepLast) localStorage.setItem("ghant.last", keepLast); } catch { /* private mode */ }
+  } else { $("#portFiles").click(); return; }
+  portRows = await gatherPortfolio(); renderPortfolio();
+});
+$("#portFiles").addEventListener("change", async e => {
+  for (const f of e.target.files) {
+    try { const data = JSON.parse(await f.text()); if (!Array.isArray(data.tasks)) throw 0; portExtra.push({ id: "x" + Date.now() + Math.random(), label: f.name + " (added)", data }); }
+    catch { toast(`${f.name} isn't a Ghant chart`, true); }
+  }
+  e.target.value = ""; portRows = await gatherPortfolio(); renderPortfolio();
+});
+$("#portRefresh").addEventListener("click", async () => { portRows = await gatherPortfolio(); renderPortfolio(); toast("Portfolio refreshed"); });
+$("#portCsv").addEventListener("click", async () => {
+  const q = v => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const head = ["Project", "SKU", "Current gate", "Launch date", "Days to launch", "Health", "Progress %", "Tasks", "Off track", "Past due", "Risks", "Slip vs baseline (working days)", "Baseline", "Slack before launch (working days)", "Start", "Finish", "Channels", "Last update"];
+  const lines = [head, ...portRows.map(r => [r.name, r.sku, r.gate, r.launch != null ? dstr(r.launch) : "", r.launch != null ? r.launch - todayN() : "", r.health, r.progress, r.total, r.off, r.due, r.risks,
+    r.slip ?? "", r.baseline, r.buffer ?? "", r.start != null ? dstr(r.start) : "", r.end != null ? dstr(r.end) : "", r.channels, r.updated])];
+  const res = await store.exportFile("Portfolio", "csv", lines.map(l => l.map(q).join(",")).join("\r\n"));
+  toast(res.downloaded ? `Downloaded ${res.downloaded}` : `Saved to ${res.path}`);
+});
+
 // ---------------------------------------------------------------- owner tabs (bottom of the app)
 function ownerNames() {
   const seen = new Map();
@@ -1862,7 +2217,11 @@ addEventListener("appinstalled", () => { $("#installBtn").hidden = true; toast("
 
 // ---------------------------------------------------------------- toolbar
 const actions = {
-  new: async () => { if (await confirmDiscard()) newChart(); },
+  new: () => openStart(),
+  blank: async () => { if (await confirmDiscard()) newChart(); },
+  portfolio: () => openPortfolio(),
+  "save-template": () => saveAsTemplate(),
+  templates: () => openTemplatePicker(),
   open: openDialog,
   save: () => save(false),
   saveas: () => save(true),
@@ -2037,19 +2396,19 @@ addEventListener("beforeunload", e => { if (S.dirty && !quitting) { if (S.saved)
     setHeaderOpen(prefsNow.headerOpen !== false);
     S.showCritical = !!prefsNow.showCritical;
     updateFolderBar();
-    const last = BROWSER ? store.lastOpened() : null;
-    if (last?.kind === "file") {
-      const rec = await store.fileRecord(last.id);
-      if (rec) { try { await openFileRecord(rec, false); updateFolderBar(); return; } catch { /* fall through */ } }
+    if (prefsNow.skipStart) {                 // "reopen my last chart" instead of the start screen
+      const last = BROWSER ? store.lastOpened() : null;
+      if (last?.kind === "file") {
+        const rec = await store.fileRecord(last.id);
+        if (rec) { try { await openFileRecord(rec, false); updateFolderBar(); return; } catch { /* fall through */ } }
+      }
+      const recent = S.info.recent?.[0];
+      if (recent) { try { await loadProject(recent); return; } catch { /* fall through */ } }
     }
-    const recent = S.info.recent?.[0];
-    if (recent) {
-      try { await loadProject(recent); return; } catch { /* fall through */ }
-    }
-    const { templates } = await store.list();
-    if (templates.includes("Sample Project")) { await loadProject("Sample Project", true); S.dirty = false; updateTitle(); }
-    else newChart();
-    showPaths();
+    S.project = { name: null, tasks: [], header: blankHeader(), calendar: myCalendar(), baselines: [], baselineId: null };
+    S.saved = false; S.dirty = false;
+    render(); showPaths(); scrollToDay(todayN());
+    openStart();
   } catch (err) {
     toast("Couldn't start: " + err.message, true);
   }

@@ -126,7 +126,9 @@ def make_handler(state: State, port_ref: list):
                 if path == "/api/projects":
                     return self._json({"projects": ws.list_projects(), "templates": ws.list_templates()})
                 if path == "/api/project":
-                    return self._json(ws.load_project(q.get("name", [""])[0]))
+                    return self._json(ws.load_project(q.get("name", [""])[0], touch=q.get("peek", [""])[0] != "1"))
+                if path == "/api/templates":
+                    return self._json({"templates": ws.list_user_templates()})
                 if path == "/api/template":
                     return self._json(ws.load_template(q.get("name", [""])[0]))
             except FileNotFoundError:
@@ -147,6 +149,11 @@ def make_handler(state: State, port_ref: list):
                 return self._json({"ok": True})
             if path == "/api/save":
                 return self._json(ws.save_project(body.get("name", ""), body.get("data")))
+            if path == "/api/template/save":
+                return self._json(ws.save_template(body.get("name", ""), body.get("data")))
+            if path == "/api/template/delete":
+                ws.delete_template(body.get("name", ""))
+                return self._json({"ok": True})
             if path == "/api/delete":
                 ws.delete_project(body.get("name", ""))
                 return self._json({"ok": True})
