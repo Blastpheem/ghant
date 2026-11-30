@@ -11,6 +11,8 @@ const ROW = 32;
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 const STATUSES = ["On Track", "Off Track", "Complete", "Not Required"];
 const GATES = ["R0", "R1", "R2", "R3", "D1", "D2", "D3", "Post-Launch"];
+const canonGate = v => { const s = String(v || "").trim().slice(0, 24);
+  return GATES.find(g => g.toLowerCase() === s.toLowerCase()) || s; };
 const STATUS_CLASS = { "Complete": "complete", "On Track": "ontrack", "Off Track": "offtrack", "Not Required": "notreq" };
 const SWATCHES = [
   ["#4f7cff", "Blue"], ["#0ea5b7", "Teal"], ["#16a37f", "Green"], ["#65a30d", "Lime"],
@@ -138,7 +140,7 @@ function normalize(p) {
     t.deps = Array.isArray(t.deps) ? t.deps : [];
     t.owner = String(t.owner || ""); t.notes = String(t.notes || "");
     t.func = String(t.func || "");                   // Function / team
-    t.gate = GATES.find(g => g.toLowerCase() === String(t.gate || "").trim().toLowerCase()) || "";   // Stage Gate
+    t.gate = canonGate(t.gate);                                                                 // Stage Gate
     t.risk = String(t.risk || "");                   // Risk / blocker
     if (!STATUSES.includes(t.status)) t.status = t.progress >= 100 ? "Complete" : "On Track";
   }
@@ -146,7 +148,9 @@ function normalize(p) {
     t.deps = t.deps.filter(d => ids.has(d) && d !== t.id);
     if (t.parent && !ids.has(t.parent)) t.parent = null;
   }
-  return { ...p, tasks, header: normHeader(p.header) };
+  const L = p.lists && typeof p.lists === "object" ? p.lists : {};
+  const uniqList = a => (Array.isArray(a) ? a : []).map(x => String(x).trim()).filter((x, i, arr) => x && arr.findIndex(y => y.toLowerCase() === x.toLowerCase()) === i);
+  return { ...p, tasks, header: normHeader(p.header), lists: { owners: uniqList(L.owners), funcs: uniqList(L.funcs), gates: uniqList(L.gates).filter(g => !GATES.includes(canonGate(g))) } };
 }
 // Push successors so they start after all their predecessors finish.
 function autoSchedule() {
@@ -211,7 +215,7 @@ function renderGrid() {
     const idx = S.project.tasks.indexOf(t) + 1;
     const st = statusOf(t), risks = risksIn(t);
     return `<div class="grid-row${t.id === S.sel ? " sel" : ""}${t.group ? " is-group" : ""}${isContextRow(t) ? " ctx" : ""}" data-id="${t.id}">
-      <div class="c-gate">${t.gate ? `<span class="gate g-${t.gate.toLowerCase().replace(/[^a-z0-9]/g, "")}">${t.gate}</span>` : ""}</div>
+      <div class="c-gate">${t.gate ? `<span class="gate g-${GATES.includes(t.gate) ? t.gate.toLowerCase().replace(/[^a-z0-9]/g, "") : "custom"}" title="${esc(t.gate)}">${esc(t.gate)}</span>` : ""}</div>
       <div class="c-id">${idx}</div>
       <div class="c-name" style="padding-left:${6 + depth(t) * 16}px">
         <span class="twist" data-twist="${hasKids ? t.id : ""}">${twist}</span>
@@ -441,18 +445,17 @@ function openEditor(t, isNew = false) {
   $("#taskDlgTitle").textContent = isNew ? (t.milestone ? "New milestone" : "New task") : "Edit task";
   f.name.value = t.name; f.start.value = t.start; f.end.value = t.end;
   f.days.value = dnum(t.end) - dnum(t.start) + 1;
-  f.owner.value = t.owner || ""; f.progress.value = t.progress; setSwatch(t.color);
+  f.progress.value = t.progress; setSwatch(t.color);
   f.milestone.checked = !!t.milestone; f.group.checked = !!t.group; f.notes.value = t.notes || "";
-  f.func.value = t.func || ""; f.risk.value = t.risk || ""; f.gate.value = t.gate || "";
+  f.risk.value = t.risk || "";
+  fillCombo("owner", choices("owner"), t.owner || "", "— no owner —", "＋ Add a new name…");
+  fillCombo("func", choices("func"), t.func || "", "— no function —", "＋ Add a new function…");
+  fillCombo("gate", [...GATES, ...choices("gate")], t.gate || "", "—", "＋ Add a new gate…");
   f.status.value = STATUSES.includes(t.status) ? t.status : "On Track";
   const rolled = t.group && descendants(t.id).length > 0;
   f.status.disabled = rolled;
   $("#statusNote").hidden = !rolled;
   if (rolled) f.status.value = statusOf(t);
-  // suggestions from names/teams already used in this chart
-  const uniq = k => [...new Set(S.project.tasks.map(x => x[k]).filter(Boolean))].sort();
-  $("#ownerList").innerHTML = uniq("owner").map(v => `<option value="${esc(v)}">`).join("");
-  $("#funcList").innerHTML = uniq("func").map(v => `<option value="${esc(v)}">`).join("");
   $("#taskDelete").hidden = isNew;
   const blocked = new Set([t.id, ...descendants(t.id).map(d => d.id)]);
   // forbid choosing a task that already depends (directly/indirectly) on this one
@@ -472,6 +475,42 @@ function syncEditorFields() {
   f.end.disabled = ms; f.days.disabled = ms;
   if (ms) f.end.value = f.start.value;
 }
+// Owner / Function / Stage Gate: real dropdowns with every known choice + "Add new…"
+const LIST_OF = { owner: "owners", func: "funcs", gate: "gates" };
+function choices(field) {           // every value in the project's lists and on its tasks, A-Z (gates: extras only)
+  const seen = new Map();
+  const add = v => { v = String(v || "").trim(); if (v && !seen.has(v.toLowerCase())) seen.set(v.toLowerCase(), v); };
+  (S.project.lists?.[LIST_OF[field]] || []).forEach(add);
+  S.project.tasks.forEach(t => add(t[field]));
+  let out = [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  if (field === "gate") out = out.filter(g => !GATES.includes(canonGate(g)));
+  return out;
+}
+function rememberChoice(list, v) {
+  v = String(v || "").trim(); if (!v) return;
+  const L = S.project.lists || (S.project.lists = { owners: [], funcs: [], gates: [] });
+  if (!L[list].some(x => x.toLowerCase() === v.toLowerCase())) L[list].push(v);
+}
+function fillCombo(name, values, current, noneLabel, newLabel) {
+  const sel = $(`#taskForm [name="${name}Sel"]`), inp = $(`#taskForm [name="${name}"]`);
+  if (current && !values.some(v => v.toLowerCase() === current.toLowerCase())) values = [...values, current];
+  sel.innerHTML = `<option value="">${noneLabel}</option>` + values.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join("") +
+    `<option value="__new">${newLabel}</option>`;
+  sel.value = values.find(v => v.toLowerCase() === String(current).toLowerCase()) || "";
+  inp.value = ""; inp.hidden = true;
+}
+function comboValue(name) {
+  const sel = $(`#taskForm [name="${name}Sel"]`), inp = $(`#taskForm [name="${name}"]`);
+  return (sel.value === "__new" ? inp.value : sel.value).trim();
+}
+for (const name of ["owner", "func", "gate"]) {
+  $(`#taskForm [name="${name}Sel"]`).addEventListener("change", e => {
+    const inp = $(`#taskForm [name="${name}"]`);
+    inp.hidden = e.target.value !== "__new";
+    if (!inp.hidden) inp.focus();
+  });
+}
+
 // colour grid in the task window (4 across x 3 down)
 function setSwatch(color) {
   $("#taskForm").color.value = color;
@@ -523,9 +562,11 @@ $("#swatches").addEventListener("keydown", e => {        // arrow keys move arou
     t.start = f.start.value || dstr(todayN());
     t.milestone = f.milestone.checked;
     t.end = t.milestone ? t.start : (f.end.value && dnum(f.end.value) >= dnum(t.start) ? f.end.value : t.start);
-    t.owner = f.owner.value.trim();
-    t.func = f.func.value.trim();
-    t.gate = GATES.includes(f.gate.value) ? f.gate.value : "";
+    t.owner = comboValue("owner");
+    t.func = comboValue("func");
+    t.gate = canonGate(comboValue("gate"));
+    rememberChoice("owners", t.owner); rememberChoice("funcs", t.func);
+    if (t.gate && !GATES.includes(t.gate)) rememberChoice("gates", t.gate);
     if (!f.status.disabled) t.status = STATUSES.includes(f.status.value) ? f.status.value : "On Track";
     t.risk = f.risk.value.trim();
     t.progress = clamp(Math.round(Number(f.progress.value) || 0), 0, 100);
@@ -897,6 +938,12 @@ $("#csvFile").addEventListener("change", async e => {
   $("#csvDlg").returnValue = "";
   $("#csvDlg").showModal();
 });
+function rememberImported(tasks) {
+  for (const t of tasks) {
+    rememberChoice("owners", t.owner); rememberChoice("funcs", t.func);
+    if (t.gate && !GATES.includes(canonGate(t.gate))) rememberChoice("gates", t.gate);
+  }
+}
 function csvConvert() {
   const d = $("#csvForm");
   for (const sel of $("#csvDlg").querySelectorAll(".csv-map select")) csvState.map[sel.dataset.field] = Number(sel.value);
@@ -937,11 +984,13 @@ $("#csvDlg").addEventListener("close", async () => {
     const before = snapshot();
     S.project.tasks.push(...tasks);
     S.project = normalize(S.project);
+    rememberImported(tasks);
     commit(before);
   } else {
     if (!(await confirmDiscard())) return;
     const header = window.GhantCSV.readHeader(csvState0.read.pre, csvState0.dateFormat);
     S.project = normalize({ name: null, tasks, header });
+    rememberImported(S.project.tasks);
     if (!S.project.header.projectName) S.project.header.projectName = file.replace(/\.(csv|tsv|txt)$/i, "");
     S.project.header.lastUpdate = dstr(todayN());
     S.project.name = store.safeName(S.project.header.projectName);

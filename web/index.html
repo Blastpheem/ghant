@@ -7,7 +7,7 @@
 <!-- Privacy guarantee: this page may only talk to the site it was loaded from.
      It cannot send your charts to any other server. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-qyzfoPNj3n8v0HKBNxT+W9bRgKsNA1Q7w1pyDZsUxNg='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
-<meta name="ghant-version" content="2026.11.30.3">
+<meta name="ghant-version" content="2026.11.30.4">
 <meta name="theme-color" content="#1f2a44">
 <link rel="manifest" href="manifest.webmanifest">
 <title>Ghant</title>
@@ -19,7 +19,7 @@
     if (t !== "dark" && t !== "light") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
     r.dataset.theme = t; })();
 </script>
-<link rel="stylesheet" href="styles.css?v=2026.11.30.3">
+<link rel="stylesheet" href="styles.css?v=2026.11.30.4">
 </head>
 <body>
 <header class="toolbar">
@@ -75,7 +75,7 @@
         <button data-act="about">Where are my files?</button>
         <hr>
         <button data-act="quit">Quit Ghant</button>
-        <div class="menu-ver" id="menuVer">Ghant version 2026.11.30.3</div>
+        <div class="menu-ver" id="menuVer">Ghant version 2026.11.30.4</div>
       </div>
     </div>
   </div>
@@ -149,8 +149,10 @@
       <label>Days <input type="number" name="days" min="1" step="1"></label>
     </div>
     <div class="row">
-      <label>Owner <input name="owner" list="ownerList" autocomplete="off" placeholder="Name"></label>
-      <label>Function <input name="func" list="funcList" autocomplete="off" placeholder="Team"></label>
+      <label>Owner
+        <span class="combo"><select name="ownerSel"></select><input name="owner" autocomplete="off" placeholder="Type the new name" hidden></span></label>
+      <label>Function
+        <span class="combo"><select name="funcSel"></select><input name="func" autocomplete="off" placeholder="Type the new function" hidden></span></label>
       <label>Status
         <select name="status">
           <option>On Track</option><option>Off Track</option><option>Complete</option><option>Not Required</option>
@@ -159,10 +161,7 @@
     <p id="statusNote" class="note" hidden>A group's status is worked out from its sub-tasks.</p>
     <div class="row">
       <label>Stage Gate
-        <select name="gate">
-          <option value="">—</option><option>R0</option><option>R1</option><option>R2</option><option>R3</option>
-          <option>D1</option><option>D2</option><option>D3</option><option>Post-Launch</option>
-        </select></label>
+        <span class="combo"><select name="gateSel"></select><input name="gate" autocomplete="off" placeholder="Type the new gate" hidden></span></label>
       <label>Progress % <input type="number" name="progress" min="0" max="100" step="5"></label>
       <div class="color-field">
         <span class="flabel" id="colorLabel">Color</span>
@@ -171,7 +170,6 @@
       </div>
       <span style="flex:1"></span>
     </div>
-    <datalist id="ownerList"></datalist><datalist id="funcList"></datalist>
     <div class="row">
       <label class="check"><input type="checkbox" name="milestone"> Milestone</label>
       <label class="check"><input type="checkbox" name="group"> Group (spans its sub-tasks)</label>
@@ -280,9 +278,9 @@
 <input type="file" id="csvFile" accept=".csv,.tsv,.txt,text/csv" hidden>
 <input type="file" id="importFile" accept=".json,application/json" hidden>
 <div id="toast" class="toast" hidden></div>
-<script src="store.js?v=2026.11.30.3"></script>
-<script src="xlsx.js?v=2026.11.30.3"></script>
-<script src="csvimport.js?v=2026.11.30.3"></script>
-<script src="app.js?v=2026.11.30.3"></script>
+<script src="store.js?v=2026.11.30.4"></script>
+<script src="xlsx.js?v=2026.11.30.4"></script>
+<script src="csvimport.js?v=2026.11.30.4"></script>
+<script src="app.js?v=2026.11.30.4"></script>
 </body>
 </html>

@@ -163,8 +163,9 @@ function parseGate(v) {
   const s = String(v || "").trim().toUpperCase().replace(/\s+/g, " ");
   if (!s) return "";
   if (/^POST[\s-]?LAUNCH|^PL$/.test(s)) return "Post-Launch";
-  const m = s.match(/\b([RD])\s*-?\s*([0-3])\b/);
-  return m && GATES.includes(m[1] + m[2]) ? m[1] + m[2] : "";
+  const m = s.match(/^([RD])\s*-?\s*([0-3])$/);
+  if (m && GATES.includes(m[1] + m[2])) return m[1] + m[2];
+  return String(v).trim().slice(0, 24);              // a gate outside the standard eight: keep it as written
 }
 const truthy = v => /^(y|yes|true|1|x|✓|✔|milestone|summary|group|phase)$/i.test(String(v || "").trim());
 const listRefs = v => {

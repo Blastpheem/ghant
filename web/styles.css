@@ -333,3 +333,10 @@ dialog.wide-dlg { width: min(980px, 96vw); }
 
 .menu-ver { color: var(--muted); font-size: 11px; padding: 6px 10px 2px; border-top: 1px solid var(--line); margin-top: 4px; }
 .toast button { margin-left: 8px; padding: 2px 10px; background: #fff; color: #1d2433; border: 0; }
+
+/* dropdown + "add new" box in the task window */
+.combo { display: flex; flex-direction: column; gap: 4px; }
+.combo select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); background: var(--input-bg); }
+.combo input[hidden] { display: none; }
+.gate.g-custom { background: #fff4e0; color: #8a5a00; border-color: #f2dcae; max-width: 92px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+:root[data-theme="dark"] .gate.g-custom { background: #3d3018; color: #f4c55b; border-color: #5a4720; }
