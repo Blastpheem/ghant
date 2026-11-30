@@ -76,6 +76,7 @@ Documents/Ghant/          (or ~/Ghant if you have no Documents folder)
 |---|---|
 | Add task / milestone | **+ Task**, **+ Milestone**, or the `N` / `M` keys |
 | Edit | Double-click a row or a bar, or press `Enter` |
+| Task details | Each task has **Owner** (name), **Function** (team), **Status** (On Track, Off Track, Complete, Not Required) and a **Risk / Blocker** box. Groups roll up status from their sub-tasks: any Off Track makes the group Off Track, and all Complete makes it Complete. Tasks with a risk show ⚠. Off Track bars get a red outline, Not Required bars are faded and left out of progress |
 | Move / change dates | Drag a bar. Drag its left or right edge to resize |
 | Sub-tasks | `Tab` nests a task under the one above it, `Shift+Tab` moves it back out. Group bars span their sub-tasks automatically |
 | Dependencies | In the edit dialog, under **Depends on** |

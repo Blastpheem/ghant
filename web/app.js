@@ -9,6 +9,8 @@ const DAY = 864e5;
 const ZOOM = { day: 30, week: 14, month: 4 };            // px per day
 const ROW = 32;
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const STATUSES = ["On Track", "Off Track", "Complete", "Not Required"];
+const STATUS_CLASS = { "Complete": "complete", "On Track": "ontrack", "Off Track": "offtrack", "Not Required": "notreq" };
 const PALETTE = ["#4f7cff","#16a37f","#e0a100","#d9485f","#8b5cf6","#0ea5b7","#f97316","#64748b"];
 
 const dnum = s => { const [y,m,d] = String(s).split("-").map(Number); return Math.round(Date.UTC(y, m - 1, d) / DAY); };
@@ -99,7 +101,10 @@ function normalize(p) {
     t.progress = clamp(Number(t.progress) || 0, 0, 100);
     t.color = /^#[0-9a-f]{6}$/i.test(t.color) ? t.color : PALETTE[0];
     t.deps = Array.isArray(t.deps) ? t.deps : [];
-    t.owner = t.owner || ""; t.notes = t.notes || "";
+    t.owner = String(t.owner || ""); t.notes = String(t.notes || "");
+    t.func = String(t.func || "");                   // Function / team
+    t.risk = String(t.risk || "");                   // Risk / blocker
+    if (!STATUSES.includes(t.status)) t.status = t.progress >= 100 ? "Complete" : "On Track";
   }
   for (const t of tasks) {
     t.deps = t.deps.filter(d => ids.has(d) && d !== t.id);
@@ -163,13 +168,17 @@ function renderGrid() {
     const hasKids = children(t.id).length > 0;
     const twist = hasKids ? (t.collapsed ? "▸" : "▾") : "";
     const idx = S.project.tasks.indexOf(t) + 1;
+    const st = statusOf(t), risks = risksIn(t);
     return `<div class="grid-row${t.id === S.sel ? " sel" : ""}${t.group ? " is-group" : ""}" data-id="${t.id}">
       <div class="c-id">${idx}</div>
       <div class="c-name" style="padding-left:${6 + depth(t) * 16}px">
         <span class="twist" data-twist="${hasKids ? t.id : ""}">${twist}</span>
         <span class="dot${t.milestone ? " ms" : ""}" style="background:${t.color}"></span>
-        <span class="nm" title="${esc(t.name)}">${esc(t.name)}</span></div>
+        <span class="nm${st === "Not Required" ? " notreq" : ""}" title="${esc(t.name)}">${esc(t.name)}</span>
+        ${risks.length ? `<span class="risk" title="${esc("Risk / blocker:\n" + risks.join("\n"))}">⚠</span>` : ""}</div>
       <div class="c-owner" title="${esc(t.owner)}">${esc(t.owner)}</div>
+      <div class="c-func" title="${esc(t.func)}">${esc(t.func)}</div>
+      <div class="c-status">${statusPill(st)}</div>
       <div class="c-date">${fmtShort(dstr(s))}</div>
       <div class="c-date">${fmtShort(dstr(e))}</div>
       <div class="c-dur">${t.milestone ? "◆" : e - s + 1}</div>
@@ -177,8 +186,23 @@ function renderGrid() {
   }).join("");
   $("#gridBody").innerHTML = html + `<div style="height:${ROW * 3}px"></div>`;
 }
+// a group's status rolls up from its sub-tasks: any Off Track -> Off Track,
+// everything Complete / Not Required -> Complete, otherwise On Track
+function statusOf(t) {
+  if (!t.group) return t.status;
+  const kids = descendants(t.id).filter(k => !k.group && k.status !== "Not Required");
+  if (!kids.length) return descendants(t.id).length ? "Not Required" : t.status;
+  if (kids.some(k => k.status === "Off Track")) return "Off Track";
+  if (kids.every(k => k.status === "Complete")) return "Complete";
+  return "On Track";
+}
+function risksIn(t) {                                    // risk text for a task, or its sub-tasks for a group
+  if (!t.group) return t.risk ? [t.risk] : [];
+  return [t.risk, ...descendants(t.id).map(k => k.risk)].filter(Boolean);
+}
+const statusPill = st => `<span class="st st-${STATUS_CLASS[st]}">${st}</span>`;
 function groupProgress(g) {
-  const kids = descendants(g.id).filter(k => !k.group);
+  const kids = descendants(g.id).filter(k => !k.group && k.status !== "Not Required");
   if (!kids.length) return g.progress;
   let w = 0, p = 0;
   for (const k of kids) { const [s, e] = span(k); const d = Math.max(1, e - s + 1); w += d; p += d * k.progress; }
@@ -235,17 +259,19 @@ function renderTimeline() {
     if (t.milestone) {
       const x = xOf(s) + px() / 2 - 9;
       pos[t.id] = { x1: x, x2: x + 18, y: y + ROW / 2, ms: true };
-      return `<div class="bar ms${sel}${late}" data-id="${t.id}" style="left:${x}px;top:${y + 7}px;--c:${t.color}" title="${esc(t.name)} · ${dstr(s)}"><span class="diamond"></span><span class="lbl">${esc(t.name)}</span></div>`;
+      return `<div class="bar ms${sel}${late} st-${STATUS_CLASS[statusOf(t)]}" data-id="${t.id}" style="left:${x}px;top:${y + 7}px;--c:${t.color}" title="${esc(`${t.name} · ${dstr(s)}\nStatus: ${statusOf(t)}${t.risk ? "\n⚠ " + t.risk : ""}`)}"><span class="diamond"></span><span class="lbl">${esc(t.name)}</span></div>`;
     }
     const x = xOf(s), bw = Math.max((e - s + 1) * px(), 4);
     pos[t.id] = { x1: x, x2: x + bw, y: y + ROW / 2 };
     if (t.group) {
       return `<div class="bar group${sel}" data-id="${t.id}" style="left:${x}px;top:${y + 9}px;width:${bw}px;background:${t.color};color:${t.color}" title="${esc(t.name)}"><span class="lbl">${esc(t.name)}</span></div>`;
     }
-    const tip = `${t.name}\n${dstr(s)} → ${dstr(e)} (${e - s + 1}d) · ${t.progress}%${t.owner ? " · " + t.owner : ""}`;
-    return `<div class="bar${sel}${late}" data-id="${t.id}" style="left:${x}px;top:${y + 6}px;width:${bw}px;background:${t.color}" title="${esc(tip)}">
+    const st = statusOf(t);
+    const tip = `${t.name}\n${dstr(s)} → ${dstr(e)} (${e - s + 1}d) · ${t.progress}%\nStatus: ${st}` +
+      `${t.owner ? "\nOwner: " + t.owner : ""}${t.func ? "\nFunction: " + t.func : ""}${t.risk ? "\n⚠ Risk / blocker: " + t.risk : ""}`;
+    return `<div class="bar${sel}${late} st-${STATUS_CLASS[st]}" data-id="${t.id}" style="left:${x}px;top:${y + 6}px;width:${bw}px;background:${t.color}" title="${esc(tip)}">
       <div class="fill" style="width:${t.progress}%"></div><div class="h l" data-h="l"></div><div class="h r" data-h="r"></div>
-      <span class="lbl">${esc(t.name)}${t.owner ? ` <span style="color:var(--muted)">· ${esc(t.owner)}</span>` : ""}</span></div>`;
+      <span class="lbl">${t.risk ? '<span class="risk">⚠</span> ' : ""}${esc(t.name)}${t.owner ? ` <span style="color:var(--muted)">· ${esc(t.owner)}</span>` : ""}</span></div>`;
   }).join("");
 
   // dependency arrows
@@ -294,7 +320,7 @@ function newTask(milestone = false) {
     start: dstr(start), end: dstr(start + (milestone ? 0 : 4)), progress: 0,
     color: milestone ? "#e0a100" : (ref && !ref.group ? ref.color : PALETTE.find(c => !used.has(c)) || PALETTE[0]),
     deps: [], milestone, group: false, parent: ref ? (ref.group && !ref.collapsed ? ref.id : ref.parent) : null,
-    owner: "", notes: "",
+    owner: ref && !ref.group ? ref.owner : "", func: ref ? ref.func : "", status: "On Track", risk: "", notes: "",
   };
 }
 function insertAfterSel(t) {
@@ -373,6 +399,16 @@ function openEditor(t, isNew = false) {
   f.days.value = dnum(t.end) - dnum(t.start) + 1;
   f.owner.value = t.owner || ""; f.progress.value = t.progress; f.color.value = t.color;
   f.milestone.checked = !!t.milestone; f.group.checked = !!t.group; f.notes.value = t.notes || "";
+  f.func.value = t.func || ""; f.risk.value = t.risk || "";
+  f.status.value = STATUSES.includes(t.status) ? t.status : "On Track";
+  const rolled = t.group && descendants(t.id).length > 0;
+  f.status.disabled = rolled;
+  $("#statusNote").hidden = !rolled;
+  if (rolled) f.status.value = statusOf(t);
+  // suggestions from names/teams already used in this chart
+  const uniq = k => [...new Set(S.project.tasks.map(x => x[k]).filter(Boolean))].sort();
+  $("#ownerList").innerHTML = uniq("owner").map(v => `<option value="${esc(v)}">`).join("");
+  $("#funcList").innerHTML = uniq("func").map(v => `<option value="${esc(v)}">`).join("");
   $("#taskDelete").hidden = isNew;
   const blocked = new Set([t.id, ...descendants(t.id).map(d => d.id)]);
   // forbid choosing a task that already depends (directly/indirectly) on this one
@@ -395,6 +431,11 @@ function syncEditorFields() {
 (function wireEditor() {
   const f = $("#taskForm");
   f.milestone.addEventListener("change", syncEditorFields);
+  f.status.addEventListener("change", () => { if (f.status.value === "Complete") f.progress.value = 100; });
+  f.progress.addEventListener("change", () => {
+    if (Number(f.progress.value) >= 100 && f.status.value === "On Track") f.status.value = "Complete";
+    if (Number(f.progress.value) < 100 && f.status.value === "Complete") f.status.value = "On Track";
+  });
   f.start.addEventListener("change", () => {
     if (!f.start.value) return;
     const d = Math.max(1, Number(f.days.value) || 1);
@@ -421,6 +462,9 @@ function syncEditorFields() {
     t.milestone = f.milestone.checked;
     t.end = t.milestone ? t.start : (f.end.value && dnum(f.end.value) >= dnum(t.start) ? f.end.value : t.start);
     t.owner = f.owner.value.trim();
+    t.func = f.func.value.trim();
+    if (!f.status.disabled) t.status = STATUSES.includes(f.status.value) ? f.status.value : "On Track";
+    t.risk = f.risk.value.trim();
     t.progress = clamp(Math.round(Number(f.progress.value) || 0), 0, 100);
     t.color = f.color.value;
     t.group = f.group.checked && !t.milestone;
@@ -697,11 +741,11 @@ function newChart() {
 function toCSV() {
   const q = v => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const idx = id => S.project.tasks.findIndex(t => t.id === id) + 1;
-  const rows = [["#", "Name", "Owner", "Start", "End", "Days", "Progress %", "Milestone", "Group", "Parent #", "Depends on #", "Notes"]];
+  const rows = [["#", "Name", "Owner", "Function", "Status", "Start", "End", "Days", "Progress %", "Milestone", "Group", "Parent #", "Depends on #", "Risk / Blocker", "Notes"]];
   S.project.tasks.forEach((t, i) => {
     const [s, e] = span(t);
-    rows.push([i + 1, t.name, t.owner, dstr(s), dstr(e), e - s + 1, t.group ? groupProgress(t) : t.progress,
-      t.milestone ? "yes" : "", t.group ? "yes" : "", t.parent ? idx(t.parent) : "", t.deps.map(idx).join(" "), t.notes]);
+    rows.push([i + 1, t.name, t.owner, t.func, statusOf(t), dstr(s), dstr(e), e - s + 1, t.group ? groupProgress(t) : t.progress,
+      t.milestone ? "yes" : "", t.group ? "yes" : "", t.parent ? idx(t.parent) : "", t.deps.map(idx).join(" "), t.risk, t.notes]);
   });
   return rows.map(r => r.map(q).join(",")).join("\r\n");
 }
@@ -711,7 +755,8 @@ function toXlsx() {
     const [s, e] = span(t);
     return { num: i + 1, name: t.name, depth: depth(t), owner: t.owner, start: s, end: e, days: e - s + 1,
       progress: t.group ? groupProgress(t) : t.progress, milestone: !!t.milestone, group: !!t.group,
-      deps: t.deps.map(idx).join(" "), notes: t.notes, color: t.color };
+      deps: t.deps.map(idx).join(" "), notes: t.notes, color: t.color,
+      func: t.func, status: statusOf(t), risk: t.risk };
   });
   return window.GhantXlsx.build({ title: S.project.name || "Untitled", tasks, today: todayN() });
 }
@@ -813,7 +858,7 @@ function buildPrintView(o = printOpts) {
             bars += `<rect x="${bx}" y="${cy - 7}" width="${bw}" height="14" rx="3" fill="${t.color}"/>` +
               (pct ? `<rect x="${bx}" y="${cy - 7}" width="${bw * pct}" height="14" rx="3" fill="#000" fill-opacity=".22"/>` : "");
           }
-          const lbl = `${t.group ? groupProgress(t) : t.progress}%${t.owner ? " · " + t.owner : ""}`;
+          const lbl = `${t.risk ? "⚠ " : ""}${t.group ? groupProgress(t) : t.progress}% · ${statusOf(t)}${t.owner ? " · " + t.owner : ""}`;
           if (bx + bw + 60 < W) bars += `<text x="${bx + bw + 4}" y="${cy + 4}" class="l">${esc(lbl)}</text>`;
         }
       });
@@ -839,11 +884,11 @@ function buildPrintView(o = printOpts) {
   }
   if (o.table) {
     const idx = id => S.project.tasks.findIndex(t => t.id === id) + 1;
-    html += `<section class="pv-page pv-table">${header}<table><thead><tr><th>#</th><th>Task</th><th>Owner</th><th>Start</th><th>End</th><th>Days</th><th>%</th><th>Depends on</th><th>Notes</th></tr></thead><tbody>` +
+    html += `<section class="pv-page pv-table">${header}<table><thead><tr><th>#</th><th>Task</th><th>Owner</th><th>Function</th><th>Status</th><th>Start</th><th>End</th><th>Days</th><th>%</th><th>Depends on</th><th>Risk / Blocker</th><th>Notes</th></tr></thead><tbody>` +
       tasks.map((t, i) => { const [s, e] = span(t);
         return `<tr class="${t.group ? "g" : ""}"><td>${i + 1}</td><td style="padding-left:${6 + depth(t) * 12}px"><span class="sw" style="background:${t.color}"></span>${esc(t.name)}</td>` +
-          `<td>${esc(t.owner)}</td><td>${fmtShort(dstr(s))}</td><td>${fmtShort(dstr(e))}</td><td>${t.milestone ? "◆" : e - s + 1}</td>` +
-          `<td>${t.group ? groupProgress(t) : t.progress}%</td><td>${t.deps.map(idx).join(", ")}</td><td>${esc(t.notes)}</td></tr>`; }).join("") +
+          `<td>${esc(t.owner)}</td><td>${esc(t.func)}</td><td><span class="pst pst-${STATUS_CLASS[statusOf(t)]}">${statusOf(t)}</span></td><td>${fmtShort(dstr(s))}</td><td>${fmtShort(dstr(e))}</td><td>${t.milestone ? "◆" : e - s + 1}</td>` +
+          `<td>${t.group ? groupProgress(t) : t.progress}%</td><td>${t.deps.map(idx).join(", ")}</td><td class="rk">${esc(risksIn(t).join("; "))}</td><td>${esc(t.notes)}</td></tr>`; }).join("") +
       `</tbody></table></section>`;
   }
   $("#printView").innerHTML = html;

@@ -3,8 +3,8 @@
  *   Sheet "Tasks" - the task list (real Excel dates, % progress, filters, frozen header)
  *   Sheet "Gantt" - a timeline grid with each task's bar coloured in
  *
- * GhantXlsx.build({ title, today, tasks:[{num,name,depth,owner,start,end,days,progress,
- *                    milestone,group,deps,notes,color}] }) -> Uint8Array
+ * GhantXlsx.build({ title, today, tasks:[{num,name,depth,owner,func,status,risk,start,end,days,
+ *                    progress,milestone,group,deps,notes,color}] }) -> Uint8Array
  * start / end / today are day numbers (days since 1970-01-01).
  */
 (() => {
@@ -140,30 +140,41 @@ function build({ title, tasks, today }) {
     wrap: st.xf({ wrap: true }),
   };
   const nameStyle = (depth, bold) => st.xf({ indent: Math.min(depth, 8), bold });
+  const STATUS = {
+    "Complete": st.xf({ bold: true, color: "FF0F7A5C", bg: "FFDCF3EA", h: "center" }),
+    "On Track": st.xf({ bold: true, color: "FF2F5BE0", bg: "FFE3EBFF", h: "center" }),
+    "Off Track": st.xf({ bold: true, color: "FFC22F47", bg: "FFFDE2E6", h: "center" }),
+    "Not Required": st.xf({ bold: true, color: "FF6B7385", bg: "FFECEEF3", h: "center" }),
+  };
+  const riskStyle = st.xf({ wrap: true, color: "FFB45309" });
 
   // ---- Sheet 1: Tasks
   const t = Sheet();
   const exported = new Date().toLocaleString();
   t.text(0, 0, title || "Untitled", S.title);
   t.text(0, 1, `Exported from Ghant on ${exported}`, S.sub);
-  const H = ["#", "Task", "Owner", "Start", "End", "Days", "Progress", "Milestone", "Group", "Depends on #", "Notes"];
-  H.forEach((h, i) => t.text(i, 3, h, i === 0 || i >= 5 && i <= 8 ? S.headC : S.head));
+  const H = ["#", "Task", "Owner", "Function", "Status", "Start", "End", "Days", "Progress", "Milestone", "Group", "Depends on #", "Risk / Blocker", "Notes"];
+  const centered = new Set([0, 4, 7, 8, 9, 10, 11]);
+  H.forEach((h, i) => t.text(i, 3, h, centered.has(i) ? S.headC : S.head));
   tasks.forEach((k, i) => {
     const r = 4 + i, b = !!k.group;
     t.num(0, r, k.num, S.num);
     t.text(1, r, k.name, nameStyle(k.depth, b));
     t.text(2, r, k.owner);
-    t.num(3, r, serial(k.start), b ? S.dateB : S.date);
-    t.num(4, r, serial(k.end), b ? S.dateB : S.date);
-    t.num(5, r, k.milestone ? 0 : k.days, S.num);
-    t.num(6, r, k.progress / 100, b ? S.pctB : S.pct);
-    t.text(7, r, k.milestone ? "Yes" : "", S.num);
-    t.text(8, r, k.group ? "Yes" : "", S.num);
-    t.text(9, r, k.deps, S.num);
-    t.text(10, r, k.notes, S.wrap);
+    t.text(3, r, k.func);
+    t.text(4, r, k.status || "", STATUS[k.status] || S.num);
+    t.num(5, r, serial(k.start), b ? S.dateB : S.date);
+    t.num(6, r, serial(k.end), b ? S.dateB : S.date);
+    t.num(7, r, k.milestone ? 0 : k.days, S.num);
+    t.num(8, r, k.progress / 100, b ? S.pctB : S.pct);
+    t.text(9, r, k.milestone ? "Yes" : "", S.num);
+    t.text(10, r, k.group ? "Yes" : "", S.num);
+    t.text(11, r, k.deps, S.num);
+    t.text(12, r, k.risk, riskStyle);
+    t.text(13, r, k.notes, S.wrap);
   });
   const last = 4 + Math.max(tasks.length, 1) - 1;
-  const sheet1 = t.toXml({ widths: [5, 42, 16, 12, 12, 7, 10, 10, 8, 13, 40], freeze: { r: 4 }, filter: `A4:K${last + 1}` });
+  const sheet1 = t.toXml({ widths: [5, 42, 16, 16, 14, 12, 12, 7, 10, 10, 8, 13, 40, 40], freeze: { r: 4 }, filter: `A4:N${last + 1}` });
 
   // ---- Sheet 2: Gantt timeline
   const g = Sheet();
@@ -173,10 +184,11 @@ function build({ title, tasks, today }) {
   if (weekly) a -= (dateOf(a).getUTCDay() + 6) % 7;          // start on a Monday
   const step = weekly ? 7 : 1;
   const ncols = Math.ceil((b2 - a + 1) / step);
-  const X = 1;                                               // timeline starts at column B
+  const X = 2;                                               // A = task, B = status, timeline from C
   g.text(0, 0, `${title || "Untitled"}: timeline`, S.title);
   g.text(0, 1, weekly ? "One column per week" : "One column per day", S.sub);
   g.text(0, 3, "Task", S.head);
+  g.text(1, 3, "Status", S.headC);
   const headDay = st.xf({ size: 8, color: "FF6B7385", h: "center" });
   const headToday = st.xf({ size: 8, bold: true, color: "FFFFFFFF", bg: "FFD9485F", h: "center" });
   const monthHead = st.xf({ bold: true, size: 10 });
@@ -203,7 +215,8 @@ function build({ title, tasks, today }) {
   const barStyle = {}, msStyle = {};
   tasks.forEach((k, i) => {
     const r = 4 + i;
-    g.text(0, r, k.name, nameStyle(k.depth, !!k.group));
+    g.text(0, r, k.risk ? `⚠ ${k.name}` : k.name, nameStyle(k.depth, !!k.group));
+    g.text(1, r, k.status || "", STATUS[k.status] || S.num);
     const color = argb(k.color);
     barStyle[color] ??= st.xf({ bg: color, grid: true });
     msStyle[color] ??= st.xf({ bg: color, grid: true, bold: true, color: "FFFFFFFF", h: "center" });
@@ -215,7 +228,7 @@ function build({ title, tasks, today }) {
       else g.blank(X + c, r, on ? barStyle[color] : wk ? weekend : empty);
     }
   });
-  const sheet2 = g.toXml({ widths: [34, ...Array(ncols).fill(weekly ? 4.5 : 3)], freeze: { c: 1, r: 4 } });
+  const sheet2 = g.toXml({ widths: [34, 13, ...Array(ncols).fill(weekly ? 4.5 : 3)], freeze: { c: 2, r: 4 } });
 
   const enc = new TextEncoder();
   const f = (name, s) => ({ name, data: enc.encode(s) });
@@ -245,7 +258,7 @@ function build({ title, tasks, today }) {
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
 <bookViews><workbookView/></bookViews>
 <sheets><sheet name="Tasks" sheetId="1" r:id="rId1"/><sheet name="Gantt" sheetId="2" r:id="rId2"/></sheets>
-<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Tasks!$A$4:$K$${last + 1}</definedName></definedNames>
+<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Tasks!$A$4:$N$${last + 1}</definedName></definedNames>
 </workbook>`),
     f("xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">

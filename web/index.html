@@ -92,7 +92,7 @@
 <main class="split">
   <section class="grid" id="grid">
     <div class="grid-head">
-      <div class="c-id">#</div><div class="c-name">Task</div><div class="c-owner">Owner</div>
+      <div class="c-id">#</div><div class="c-name">Task</div><div class="c-owner">Owner</div><div class="c-func">Function</div><div class="c-status">Status</div>
       <div class="c-date">Start</div><div class="c-date">End</div><div class="c-dur">Days</div><div class="c-pct">%</div>
     </div>
     <div class="grid-body" id="gridBody"></div>
@@ -121,14 +121,25 @@
       <label>Days <input type="number" name="days" min="1" step="1"></label>
     </div>
     <div class="row">
-      <label>Owner <input name="owner" autocomplete="off"></label>
+      <label>Owner <input name="owner" list="ownerList" autocomplete="off" placeholder="Name"></label>
+      <label>Function <input name="func" list="funcList" autocomplete="off" placeholder="Team"></label>
+      <label>Status
+        <select name="status">
+          <option>On Track</option><option>Off Track</option><option>Complete</option><option>Not Required</option>
+        </select></label>
+    </div>
+    <p id="statusNote" class="note" hidden>A group's status is worked out from its sub-tasks.</p>
+    <div class="row">
       <label>Progress % <input type="number" name="progress" min="0" max="100" step="5"></label>
       <label>Color <input type="color" name="color"></label>
+      <span style="flex:1"></span>
     </div>
+    <datalist id="ownerList"></datalist><datalist id="funcList"></datalist>
     <div class="row">
       <label class="check"><input type="checkbox" name="milestone"> Milestone</label>
       <label class="check"><input type="checkbox" name="group"> Group (spans its sub-tasks)</label>
     </div>
+    <label class="risk-field">⚠ Risk / Blocker <textarea name="risk" rows="2" placeholder="What could stop this task, or is stopping it now?"></textarea></label>
     <label>Notes <textarea name="notes" rows="2"></textarea></label>
     <fieldset>
       <legend>Depends on (must finish first)</legend>
