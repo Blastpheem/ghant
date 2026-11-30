@@ -11,7 +11,12 @@ const ROW = 32;
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 const STATUSES = ["On Track", "Off Track", "Complete", "Not Required"];
 const STATUS_CLASS = { "Complete": "complete", "On Track": "ontrack", "Off Track": "offtrack", "Not Required": "notreq" };
-const PALETTE = ["#4f7cff","#16a37f","#e0a100","#d9485f","#8b5cf6","#0ea5b7","#f97316","#64748b"];
+const SWATCHES = [
+  ["#4f7cff", "Blue"], ["#0ea5b7", "Teal"], ["#16a37f", "Green"], ["#65a30d", "Lime"],
+  ["#e0a100", "Amber"], ["#f97316", "Orange"], ["#d9485f", "Red"], ["#db2777", "Pink"],
+  ["#8b5cf6", "Purple"], ["#4f46e5", "Indigo"], ["#92400e", "Brown"], ["#64748b", "Slate"],
+];
+const PALETTE = SWATCHES.map(s => s[0]);
 
 const dnum = s => { const [y,m,d] = String(s).split("-").map(Number); return Math.round(Date.UTC(y, m - 1, d) / DAY); };
 const dstr = n => new Date(n * DAY).toISOString().slice(0, 10);
@@ -60,7 +65,7 @@ function markDirty() {
   }
 }
 function updateTitle() {
-  $("#chartName").textContent = S.project.name || "Untitled (not saved yet)";
+  $("#chartName").textContent = S.project.name ? S.project.name + (S.saved ? "" : " (not saved yet)") : "Untitled (not saved yet)";
   $("#dirty").hidden = !S.dirty;
   document.title = (S.dirty ? "● " : "") + (S.project.name || "Untitled") + " — Ghant";
 }
@@ -397,7 +402,7 @@ function openEditor(t, isNew = false) {
   $("#taskDlgTitle").textContent = isNew ? (t.milestone ? "New milestone" : "New task") : "Edit task";
   f.name.value = t.name; f.start.value = t.start; f.end.value = t.end;
   f.days.value = dnum(t.end) - dnum(t.start) + 1;
-  f.owner.value = t.owner || ""; f.progress.value = t.progress; f.color.value = t.color;
+  f.owner.value = t.owner || ""; f.progress.value = t.progress; setSwatch(t.color);
   f.milestone.checked = !!t.milestone; f.group.checked = !!t.group; f.notes.value = t.notes || "";
   f.func.value = t.func || ""; f.risk.value = t.risk || "";
   f.status.value = STATUSES.includes(t.status) ? t.status : "On Track";
@@ -428,6 +433,24 @@ function syncEditorFields() {
   f.end.disabled = ms; f.days.disabled = ms;
   if (ms) f.end.value = f.start.value;
 }
+// colour grid in the task window (4 across x 3 down)
+function setSwatch(color) {
+  $("#taskForm").color.value = color;
+  for (const b of document.querySelectorAll("#swatches .sw")) {
+    const on = b.dataset.color.toLowerCase() === String(color).toLowerCase();
+    b.classList.toggle("on", on); b.setAttribute("aria-checked", on);
+  }
+}
+$("#swatches").innerHTML = SWATCHES.map(([c, n]) =>
+  `<button type="button" class="sw" role="radio" aria-checked="false" data-color="${c}" title="${n}" aria-label="${n}" style="background:${c}"></button>`).join("");
+$("#swatches").addEventListener("click", e => { const b = e.target.closest(".sw"); if (b) setSwatch(b.dataset.color); });
+$("#swatches").addEventListener("keydown", e => {        // arrow keys move around the grid
+  const all = [...document.querySelectorAll("#swatches .sw")], i = all.indexOf(document.activeElement);
+  const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 4, ArrowUp: -4 }[e.key];
+  if (i < 0 || !step) return;
+  e.preventDefault();
+  const n = all[clamp(i + step, 0, all.length - 1)]; n.focus(); setSwatch(n.dataset.color);
+});
 (function wireEditor() {
   const f = $("#taskForm");
   f.milestone.addEventListener("change", syncEditorFields);
@@ -741,7 +764,7 @@ function newChart() {
 function toCSV() {
   const q = v => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const idx = id => S.project.tasks.findIndex(t => t.id === id) + 1;
-  const rows = [["#", "Name", "Owner", "Function", "Status", "Start", "End", "Days", "Progress %", "Milestone", "Group", "Parent #", "Depends on #", "Risk / Blocker", "Notes"]];
+  const rows = [["#", "Name", "Owner", "Function", "Status", "Start", "End", "Days", "Progress %", "Milestone", "Group", "Parent #", "Dependencies #", "Risk / Blocker", "Notes"]];
   S.project.tasks.forEach((t, i) => {
     const [s, e] = span(t);
     rows.push([i + 1, t.name, t.owner, t.func, statusOf(t), dstr(s), dstr(e), e - s + 1, t.group ? groupProgress(t) : t.progress,
@@ -781,6 +804,102 @@ $("#importFile").addEventListener("change", async e => {
     S.project.name = null; S.saved = false; S.dirty = true; S.undo = []; S.redo = []; S.sel = null;
     render(); toast(`Imported ${S.project.tasks.length} tasks — click Save to keep it`);
   } catch (err) { toast("Import failed: " + err.message, true); }
+});
+
+// ---------------------------------------------------------------- upload CSV (spreadsheet -> chart)
+let csvState = null;                       // { file, read, map }
+function openCsvPicker() { $("#csvFile").click(); }
+function downloadCsvTemplate() {
+  const blob = new Blob([window.GhantCSV.template()], { type: "text/csv" });
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement("a"), { href: url, download: "Ghant CSV template.csv" });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  toast("Downloaded the CSV template");
+}
+$("#csvFile").addEventListener("change", async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  if (/\.(xlsx|xls|xlsm|numbers|ods)$/i.test(f.name)) {
+    return ask("Save it as CSV first", `“${esc(f.name)}” is a spreadsheet file. Ghant reads CSV files.\n\n` +
+      `In Excel: <b>File → Save As</b>, choose <b>CSV UTF-8 (Comma delimited)</b>, then upload that file.\n` +
+      `In Google Sheets: <b>File → Download → Comma-separated values (.csv)</b>.`, { cancel: null });
+  }
+  let text;
+  try {
+    const buf = await f.arrayBuffer();
+    text = new TextDecoder("utf-8", { fatal: true }).decode(buf);
+  } catch {
+    text = new TextDecoder("windows-1252").decode(await f.arrayBuffer());   // older Excel "CSV" exports
+  }
+  const read = window.GhantCSV.read(text);
+  if (!read.rows.length) return toast("That file has no rows to import", true);
+  csvState = { file: f.name, read, map: window.GhantCSV.guess(read.headers) };
+  const d = $("#csvForm");
+  d.dateFormat.value = window.GhantCSV.detectDateFormat(read.rows, csvState.map);
+  d.mode.value = "new";
+  // one dropdown per Ghant field, pre-set to the guessed column
+  const opts = `<option value="-1">— not used —</option>` + read.headers.map((h, i) => `<option value="${i}">${esc(h)}</option>`).join("");
+  const MORE = ["wbs", "id", "milestone", "group", "color"];       // rarely needed: tucked under "More columns"
+  const row = fl => `<label class="csv-row"><span>${esc(fl.label)}${fl.key === "name" ? " *" : ""}</span><select data-field="${fl.key}">${opts}</select></label>`;
+  $("#csvMap").innerHTML = window.GhantCSV.FIELDS.filter(fl => !MORE.includes(fl.key)).map(row).join("");
+  $("#csvMapMore").innerHTML = window.GhantCSV.FIELDS.filter(fl => MORE.includes(fl.key)).map(row).join("");
+  for (const sel of $("#csvDlg").querySelectorAll(".csv-map select")) sel.value = String(csvState.map[sel.dataset.field] ?? -1);
+  $("#csvFileName").textContent = f.name;
+  csvPreview();
+  $("#csvDlg").returnValue = "";
+  $("#csvDlg").showModal();
+});
+function csvConvert() {
+  const d = $("#csvForm");
+  for (const sel of $("#csvDlg").querySelectorAll(".csv-map select")) csvState.map[sel.dataset.field] = Number(sel.value);
+  return window.GhantCSV.toTasks(csvState.read.rows, csvState.map, { dateFormat: d.dateFormat.value, today: dstr(todayN()) });
+}
+function csvPreview() {
+  if (!csvState) return;
+  if (Number($('#csvMap select[data-field="name"]').value) < 0) {
+    $("#csvPreview").innerHTML = `<p class="csv-warn">Choose which column holds the task names.</p>`;
+    $("#csvGo").disabled = true; $("#csvGo").textContent = "Import";
+    return;
+  }
+  const { tasks, warnings, skipped } = csvConvert();
+  const show = tasks.slice(0, 8);
+  const byId = new Map(tasks.map(t => [t.id, t]));
+  const depthOf = t => { let d = 0, p = t.parent; while (p && d < 10) { d++; p = byId.get(p)?.parent; } return d; };
+  $("#csvPreview").innerHTML =
+    `<table class="csv-table"><thead><tr><th>Task</th><th>Start</th><th>End</th><th>Owner</th><th>Function</th><th>Status</th></tr></thead><tbody>` +
+    show.map(t => `<tr><td style="padding-left:${6 + depthOf(t) * 12}px"><span class="dot${t.milestone ? " ms" : ""}" style="background:${t.color}"></span>${t.group ? "<b>" : ""}${esc(t.name)}${t.group ? "</b>" : ""}</td>` +
+      `<td>${fmtShort(t.start)}</td><td>${fmtShort(t.end)}</td><td>${esc(t.owner)}</td><td>${esc(t.func)}</td><td>${statusPill(t.status)}</td></tr>`).join("") +
+    `</tbody></table>` +
+    (tasks.length > show.length ? `<p class="note">…and ${tasks.length - show.length} more.</p>` : "") +
+    (skipped.length ? `<p class="note">${skipped.length} row${skipped.length > 1 ? "s" : ""} with no task name will be skipped.</p>` : "") +
+    (warnings.length ? `<details class="csv-warn"><summary>${warnings.length} thing${warnings.length > 1 ? "s" : ""} to check</summary><ul>${warnings.slice(0, 50).map(w => `<li>${esc(w)}</li>`).join("")}</ul></details>` : "");
+  $("#csvGo").disabled = !tasks.length;
+  $("#csvGo").textContent = `Import ${tasks.length} task${tasks.length === 1 ? "" : "s"}`;
+}
+$("#csvForm").addEventListener("change", csvPreview);
+$("#csvTemplateLink").addEventListener("click", e => { e.preventDefault(); downloadCsvTemplate(); });
+$("#csvDlg").addEventListener("close", async () => {
+  if ($("#csvDlg").returnValue !== "import" || !csvState) { csvState = null; return; }
+  const { tasks, warnings } = csvConvert();
+  const mode = $("#csvForm").mode.value, file = csvState.file;
+  csvState = null;
+  if (!tasks.length) return;
+  if (mode === "add") {
+    const before = snapshot();
+    S.project.tasks.push(...tasks);
+    S.project = normalize(S.project);
+    commit(before);
+  } else {
+    if (!(await confirmDiscard())) return;
+    S.project = normalize({ name: null, tasks });
+    S.project.name = store.safeName(file.replace(/\.(csv|tsv|txt)$/i, ""));
+    S.saved = false; S.dirty = true; S.sel = null; S.undo = []; S.redo = []; S.file = null; S.fileNeedsPerm = false;
+    render(); showPaths();
+    scrollToDay(Math.min(...S.project.tasks.map(t => span(t)[0])));
+  }
+  updateTitle();
+  toast(`Imported ${tasks.length} task${tasks.length === 1 ? "" : "s"}${warnings.length ? ` (${warnings.length} to check)` : ""}. Click Save to keep it`);
 });
 
 // ---------------------------------------------------------------- printing
@@ -884,7 +1003,7 @@ function buildPrintView(o = printOpts) {
   }
   if (o.table) {
     const idx = id => S.project.tasks.findIndex(t => t.id === id) + 1;
-    html += `<section class="pv-page pv-table">${header}<table><thead><tr><th>#</th><th>Task</th><th>Owner</th><th>Function</th><th>Status</th><th>Start</th><th>End</th><th>Days</th><th>%</th><th>Depends on</th><th>Risk / Blocker</th><th>Notes</th></tr></thead><tbody>` +
+    html += `<section class="pv-page pv-table">${header}<table><thead><tr><th>#</th><th>Task</th><th>Owner</th><th>Function</th><th>Status</th><th>Start</th><th>End</th><th>Days</th><th>%</th><th>Dependencies</th><th>Risk / Blocker</th><th>Notes</th></tr></thead><tbody>` +
       tasks.map((t, i) => { const [s, e] = span(t);
         return `<tr class="${t.group ? "g" : ""}"><td>${i + 1}</td><td style="padding-left:${6 + depth(t) * 12}px"><span class="sw" style="background:${t.color}"></span>${esc(t.name)}</td>` +
           `<td>${esc(t.owner)}</td><td>${esc(t.func)}</td><td><span class="pst pst-${STATUS_CLASS[statusOf(t)]}">${statusOf(t)}</span></td><td>${fmtShort(dstr(s))}</td><td>${fmtShort(dstr(e))}</td><td>${t.milestone ? "◆" : e - s + 1}</td>` +
@@ -1001,6 +1120,8 @@ const actions = {
   today: () => scrollToDay(todayN()),
   "export-csv": () => exportAs("csv"),
   "export-xlsx": () => exportAs("xlsx"),
+  "upload-csv": () => openCsvPicker(),
+  "csv-template": () => downloadCsvTemplate(),
   "export-json": () => exportAs("json"),
   import: () => $("#importFile").click(),
   print: () => openPrint(),

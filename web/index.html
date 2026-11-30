@@ -48,6 +48,7 @@
   <div class="group">
     <button data-act="print" title="Print or save as PDF (Ctrl+P)">🖨 Print</button>
     <button data-act="export-xlsx" title="Export to Excel (.xlsx)">Excel</button>
+    <button data-act="upload-csv" title="Bring in a schedule from a spreadsheet saved as CSV">Upload CSV</button>
   </div>
   <div class="group">
     <label class="check" title="Push dependent tasks later when a predecessor moves"><input type="checkbox" id="autoSched" checked> Auto-schedule</label>
@@ -62,6 +63,8 @@
         <button data-act="export-csv">Export CSV</button>
         <button data-act="export-json">Export JSON</button>
         <button data-act="import">Import JSON…</button>
+        <button data-act="upload-csv">Upload CSV…</button>
+        <button data-act="csv-template">Download CSV template</button>
         <button data-act="print">Print / Save as PDF…</button>
         <hr>
         <button data-act="rename">Rename chart…</button>
@@ -131,7 +134,11 @@
     <p id="statusNote" class="note" hidden>A group's status is worked out from its sub-tasks.</p>
     <div class="row">
       <label>Progress % <input type="number" name="progress" min="0" max="100" step="5"></label>
-      <label>Color <input type="color" name="color"></label>
+      <div class="color-field">
+        <span class="flabel" id="colorLabel">Color</span>
+        <div class="swatches" id="swatches" role="radiogroup" aria-labelledby="colorLabel"></div>
+        <input type="hidden" name="color">
+      </div>
       <span style="flex:1"></span>
     </div>
     <datalist id="ownerList"></datalist><datalist id="funcList"></datalist>
@@ -142,7 +149,7 @@
     <label class="risk-field">⚠ Risk / Blocker <textarea name="risk" rows="2" placeholder="What could stop this task, or is stopping it now?"></textarea></label>
     <label>Notes <textarea name="notes" rows="2"></textarea></label>
     <fieldset>
-      <legend>Depends on (must finish first)</legend>
+      <legend>Dependencies <small>(tasks that must finish first)</small></legend>
       <div id="depList" class="dep-list"></div>
     </fieldset>
     <menu>
@@ -184,6 +191,32 @@
   </form>
 </dialog>
 
+<!-- upload CSV: match spreadsheet columns to Ghant fields -->
+<dialog id="csvDlg" class="wide-dlg">
+  <form method="dialog" id="csvForm">
+    <h2>Upload CSV <small id="csvFileName" class="muted"></small></h2>
+    <p class="note">Ghant matched your columns below. Fix any that are wrong, check the preview, then import.
+      Need a starting point? <a href="#" id="csvTemplateLink">Download the CSV template</a>.</p>
+    <div class="csv-grid">
+      <div>
+        <h3>Your columns</h3>
+        <div id="csvMap" class="csv-map"></div>
+        <details class="csv-more"><summary>More columns</summary><div id="csvMapMore" class="csv-map"></div></details>
+      </div>
+      <div>
+        <h3>Preview</h3>
+        <div id="csvPreview"></div>
+        <label class="csv-inline">Dates in this file are written as
+          <select name="dateFormat"><option value="mdy">Month/Day/Year (12/31/2026)</option><option value="dmy">Day/Month/Year (31/12/2026)</option></select></label>
+        <h3>Import into</h3>
+        <label class="check"><input type="radio" name="mode" value="new" checked> A new chart</label>
+        <label class="check"><input type="radio" name="mode" value="add"> Add to the chart that's open now</label>
+      </div>
+    </div>
+    <menu><span class="spacer"></span><button value="cancel" formnovalidate>Cancel</button><button value="import" class="primary" id="csvGo">Import</button></menu>
+  </form>
+</dialog>
+
 <!-- print options -->
 <dialog id="printDlg">
   <form method="dialog" id="printForm">
@@ -213,10 +246,12 @@
 
 <div id="printView" aria-hidden="true"></div>
 <style id="pageStyle"></style>
+<input type="file" id="csvFile" accept=".csv,.tsv,.txt,text/csv" hidden>
 <input type="file" id="importFile" accept=".json,application/json" hidden>
 <div id="toast" class="toast" hidden></div>
 <script src="store.js"></script>
 <script src="xlsx.js"></script>
+<script src="csvimport.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

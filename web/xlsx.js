@@ -153,7 +153,7 @@ function build({ title, tasks, today }) {
   const exported = new Date().toLocaleString();
   t.text(0, 0, title || "Untitled", S.title);
   t.text(0, 1, `Exported from Ghant on ${exported}`, S.sub);
-  const H = ["#", "Task", "Owner", "Function", "Status", "Start", "End", "Days", "Progress", "Milestone", "Group", "Depends on #", "Risk / Blocker", "Notes"];
+  const H = ["#", "Task", "Owner", "Function", "Status", "Start", "End", "Days", "Progress", "Milestone", "Group", "Dependencies #", "Risk / Blocker", "Notes"];
   const centered = new Set([0, 4, 7, 8, 9, 10, 11]);
   H.forEach((h, i) => t.text(i, 3, h, centered.has(i) ? S.headC : S.head));
   tasks.forEach((k, i) => {

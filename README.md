@@ -79,7 +79,8 @@ Documents/Ghant/          (or ~/Ghant if you have no Documents folder)
 | Task details | Each task has **Owner** (name), **Function** (team), **Status** (On Track, Off Track, Complete, Not Required) and a **Risk / Blocker** box. Groups roll up status from their sub-tasks: any Off Track makes the group Off Track, and all Complete makes it Complete. Tasks with a risk show ⚠. Off Track bars get a red outline, Not Required bars are faded and left out of progress |
 | Move / change dates | Drag a bar. Drag its left or right edge to resize |
 | Sub-tasks | `Tab` nests a task under the one above it, `Shift+Tab` moves it back out. Group bars span their sub-tasks automatically |
-| Dependencies | In the edit dialog, under **Depends on** |
+| Dependencies | In the task window, under **Dependencies** |
+| Color | Pick one of 12 preset colors from the grid in the task window |
 | Auto-schedule | When it's on, moving a task pushes everything that depends on it later. When it's off, conflicts show in red |
 | Reorder | `Alt+↑` / `Alt+↓` |
 | Zoom | Day / Week / Month, plus **Today** |
@@ -88,6 +89,7 @@ Documents/Ghant/          (or ~/Ghant if you have no Documents folder)
 | Save | `Ctrl+S`. After the first save, changes autosave |
 | Excel | **Excel** button: an `.xlsx` workbook with a **Tasks** sheet (real dates, % progress, filters) and a colored **Gantt** timeline sheet |
 | Print / PDF | **🖨 Print** button or `Ctrl+P`. Choose landscape/portrait, paper size, and whether to include the timeline and the task table. The whole project is fitted to the page width, and long charts split across pages. Pick **Save as PDF** as the printer to make a PDF |
+| Upload CSV | **Upload CSV** brings in a schedule from any spreadsheet saved as CSV (Excel, Google Sheets, Smartsheet, MS Project). Ghant matches the columns for you (Task, Start, End, Days, Owner, Function, Status, Progress, Risk, Dependencies, Parent/WBS…), shows a preview, and lets you fix any column before importing into a new chart or the open one. It handles US or European dates, semicolons, title rows above the header, and phases shown by indenting task names. **More → Download CSV template** gives a ready-made starting file |
 | Other exports | **More → Export CSV / JSON** |
 
 On launch, Ghant reopens the chart you used last. Launching it a second time just brings the existing window back. When you close the browser tab, Ghant shuts itself down.
