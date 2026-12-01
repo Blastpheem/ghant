@@ -2284,6 +2284,10 @@ const actions = {
     await store.quit().catch(() => {});
     document.body.innerHTML = `<div style="margin:auto;text-align:center;color:#6b7385"><h2>Ghant closed</h2>You can close this tab.</div>`;
   },
+  manual: () => {                     // opens in a new tab so the chart stays open
+    const v = document.querySelector('meta[name="ghant-version"]')?.content || "";
+    window.open("manual.html?v=" + encodeURIComponent(v), "_blank", "noopener");
+  },
   theme: () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark", true),
   menu: () => { const m = $(".menu-list"); m.hidden = !m.hidden; },
 };
@@ -2323,6 +2327,7 @@ $("#autoSched").addEventListener("change", e => {
 });
 
 document.addEventListener("keydown", e => {
+  if (e.key === "F1") { e.preventDefault(); actions.manual(); return; }
   if (document.querySelector("dialog[open]")) return;
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) {

@@ -74,6 +74,7 @@ Documents/Ghant/          (or ~/Ghant if you have no Documents folder)
 
 | Action | How |
 |---|---|
+| Manual | **More → 📖 Manual** (or `F1`) opens the full user manual in a new tab: every feature and tool, step-by-step how-tos, keyboard shortcuts and troubleshooting. It also works offline and prints to PDF |
 | Start screen | When Ghant opens you choose **Start from a template**, **Blank Ghant** or **Upload existing CSV**, or reopen a recent chart. **New** brings the same screen back. Tick *Next time, reopen my last chart instead* to skip it |
 | Templates | Built in: **Stage-gate product launch** (R0 → D3 → launch → post-launch, 32 tasks across 11 functions, linked and with typical durations), **Simple project** and a filled-in example. Give a launch date and Ghant plans backwards from it on working days (or give a start date and it plans forwards). It warns you if the plan would have had to start in the past. **More → Save as template…** turns any chart into your own template (tasks, phases, gates, links and lengths; progress, status and risks are left out; owners optional) |
 | Portfolio | **▦** in the toolbar (or More → Portfolio view) lists every chart saved on this computer: current gate, launch date and days to go, health (Late / At risk / On track / Complete), progress, off-track, past-due and risk counts, slip against the baseline, slack before launch, and a mini timeline. Click a column to sort it or a row to open the chart. **Add project files…** brings in charts saved elsewhere. **Export CSV** saves the table |
@@ -111,7 +112,7 @@ On launch, Ghant reopens the chart you used last. Launching it a second time jus
 * `ghant.pyw`: the entry point the desktop shortcut runs (on Windows it runs with no console window)
 * `ghant/storage.py`: creates the local folders and handles save, load, backup and export
 * `ghant/server.py`: a small web server that listens on `127.0.0.1` only and needs a random token for every launch
-* `web/`: the chart editor (plain HTML, CSS and JS, no dependencies). `xlsx.js` builds Excel files in the browser. `store.js` saves either through the desktop server or straight to a folder on your computer from the browser
+* `web/`: the chart editor (plain HTML, CSS and JS, no dependencies). `manual.html` is the user manual. `xlsx.js` builds Excel files in the browser. `store.js` saves either through the desktop server or straight to a folder on your computer from the browser
 * `index.html`: sends GitHub Pages visitors to `web/`
 * `ghant/icons.py`: the app icons stored as text (the installers write them to `assets/`)
 * `install/`: installers for each OS, plus the one-line download scripts

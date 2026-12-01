@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Same privacy rule as the app: this page may only load files from its own site. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<meta name="theme-color" content="#1f2a44">
+<title>Ghant Manual</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<script src="manual.js"></script>
+<style>
+:root {
+  --bg: #f6f7fb; --panel: #fff; --line: #e3e6ee; --text: #1d2433; --muted: #6b7385;
+  --accent: #4f7cff; --soft: #eef2ff; --code: #f1f3f8; --warn: #b7791f; --warn-bg: #fff8eb;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #0f131b; --panel: #171c26; --line: #2a3242; --text: #e4e8f1; --muted: #8f99ad;
+  --accent: #6b92ff; --soft: #1d2640; --code: #232b3a; --warn: #f0b75a; --warn-bg: #2a2416;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f131b; --panel: #171c26; --line: #2a3242; --text: #e4e8f1; --muted: #8f99ad;
+    --accent: #6b92ff; --soft: #1d2640; --code: #232b3a; --warn: #f0b75a; --warn-bg: #2a2416;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 16px; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+a { color: var(--accent); }
+.top { background: #1f2a44; color: #fff; padding: 28px 32px 24px; }
+.top .wrap { max-width: 1180px; margin: 0 auto; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.top img { width: 44px; height: 44px; }
+.top h1 { margin: 0; font-size: 28px; letter-spacing: -.01em; }
+.top p { margin: 2px 0 0; color: #c5cde0; }
+.top .spacer { flex: 1; }
+.top button { font: inherit; font-size: 14px; color: #fff; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.25); border-radius: 8px; padding: 7px 14px; cursor: pointer; }
+.top button:hover { background: rgba(255,255,255,.2); }
+.layout { max-width: 1180px; margin: 0 auto; display: grid; grid-template-columns: 250px 1fr; gap: 32px; padding: 24px 32px 64px; }
+nav.toc { position: sticky; top: 16px; align-self: start; max-height: calc(100vh - 32px); overflow: auto; font-size: 14px; }
+nav.toc b { display: block; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; margin: 0 0 6px; }
+nav.toc ol { margin: 0; padding-left: 28px; }
+nav.toc li { margin: 3px 0; }
+nav.toc a { color: var(--text); text-decoration: none; }
+nav.toc a:hover { color: var(--accent); }
+main { min-width: 0; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 22px 28px; margin-bottom: 20px; }
+h2 { margin: 0 0 10px; font-size: 21px; }
+h2 .n { color: var(--accent); margin-right: 6px; }
+h3 { margin: 20px 0 6px; font-size: 16px; }
+p { margin: 8px 0; }
+ul, ol { padding-left: 22px; margin: 8px 0; }
+li { margin: 3px 0; }
+kbd { font: 12px/1 ui-monospace, Consolas, monospace; background: var(--code); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 2px 6px; white-space: nowrap; }
+code { font: 13px ui-monospace, Consolas, monospace; background: var(--code); border-radius: 4px; padding: 1px 5px; }
+.ui { font-weight: 600; }
+table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+td:first-child { white-space: nowrap; }
+.tip, .warn { border-radius: 8px; padding: 10px 14px; margin: 12px 0; }
+.tip { background: var(--soft); border-left: 4px solid var(--accent); }
+.warn { background: var(--warn-bg); border-left: 4px solid var(--warn); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 12px 0; }
+.card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.card b { display: block; margin-bottom: 2px; }
+.card small { color: var(--muted); font-size: 13px; }
+.status { display: inline-block; font-size: 12px; font-weight: 600; border-radius: 10px; padding: 1px 8px; }
+.s-on { background: #e3f6ea; color: #1e7a45; } .s-off { background: #fde5e9; color: #b4233a; }
+.s-done { background: #e6ecff; color: #3454c4; } .s-nr { background: #eceef3; color: #6b7385; }
+.foot { color: var(--muted); font-size: 13px; text-align: center; }
+@media (max-width: 860px) {
+  .layout { grid-template-columns: 1fr; padding: 16px; }
+  nav.toc { position: static; max-height: none; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  section { padding: 18px; }
+  td:first-child { white-space: normal; }
+}
+@media print {
+  .top { background: none; color: #000; padding: 0 0 12px; } .top p { color: #444; } .top button, nav.toc { display: none; }
+  .layout { display: block; padding: 0; } section { border: 0; padding: 0; break-inside: avoid-page; }
+  body { background: #fff; color: #000; font-size: 11pt; }
+}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <img src="icon.svg" alt="">
+  <div><h1>Ghant Manual</h1><p>Features, tools and how-tos for Ghant <span id="ver"></span></p></div>
+  <span class="spacer"></span>
+  <button type="button" id="printBtn">🖨 Print / Save as PDF</button>
+</div></header>
+
+<div class="layout">
+<nav class="toc" aria-label="Contents">
+  <b>Contents</b>
+  <ol>
+    <li><a href="#start">Getting started</a></li>
+    <li><a href="#screen">The screen at a glance</a></li>
+    <li><a href="#new">Creating a chart</a></li>
+    <li><a href="#header">Project header</a></li>
+    <li><a href="#tasks">Tasks &amp; milestones</a></li>
+    <li><a href="#schedule">Dates &amp; dependencies</a></li>
+    <li><a href="#calendar">Working days &amp; holidays</a></li>
+    <li><a href="#critical">Critical path</a></li>
+    <li><a href="#baselines">Baselines &amp; slip</a></li>
+    <li><a href="#filters">Search &amp; filters</a></li>
+    <li><a href="#multi">Editing many tasks</a></li>
+    <li><a href="#owners">Owner tabs</a></li>
+    <li><a href="#portfolio">Portfolio view</a></li>
+    <li><a href="#templates">Templates</a></li>
+    <li><a href="#csv">Upload CSV</a></li>
+    <li><a href="#export">Excel, print &amp; exports</a></li>
+    <li><a href="#saving">Saving &amp; your files</a></li>
+    <li><a href="#install">Install, offline &amp; updates</a></li>
+    <li><a href="#keys">Keyboard shortcuts</a></li>
+    <li><a href="#more">The More menu</a></li>
+    <li><a href="#faq">Troubleshooting &amp; FAQ</a></li>
+  </ol>
+</nav>
+
+<main>
+
+<section id="start">
+  <h2><span class="n">1</span>Getting started</h2>
+  <p>Ghant is a simple, fast Gantt chart app for planning launches and projects. There is no account and nothing to sign in to. <b>Your charts stay on your own computer</b>: nothing is uploaded, and the page is not allowed to send data to any other server.</p>
+  <div class="cards">
+    <div class="card"><b>🌐 In the browser</b><small>Open <a href="https://blastpheem.github.io/ghant/">blastpheem.github.io/ghant</a>. Chrome or Edge on a desktop gives you the full Save As experience.</small></div>
+    <div class="card"><b>💻 Desktop version</b><small>Runs with Python and works fully offline. It saves to <code>Documents/Ghant</code>. Install it with <code>INSTALL-Windows.bat</code>, <code>INSTALL-macOS.command</code> or <code>install-linux.sh</code>.</small></div>
+  </div>
+  <p>When Ghant opens you see the <span class="ui">Welcome to Ghant</span> start screen. Pick how to begin (see <a href="#new">Creating a chart</a>), or click a recent chart to carry on where you left off.</p>
+  <div class="tip">Your first five minutes: choose <span class="ui">Start from a template → Stage-gate product launch</span>, enter your launch date, and Ghant lays out the whole plan backwards from it. Then change owners and dates to suit your project.</div>
+</section>
+
+<section id="screen">
+  <h2><span class="n">2</span>The screen at a glance</h2>
+  <table>
+    <tr><th>Area</th><th>What it does</th></tr>
+    <tr><td>Toolbar (top)</td><td><span class="ui">New · Open · Save · Save as… · ▦</span> (portfolio), then the edit buttons <span class="ui">+ Task · + Milestone · → ← ↑ ↓ · ⧉ · ↶ ↷</span>, zoom <span class="ui">Day · Week · Month · Today</span>, <span class="ui">🖨 Print · Excel · Upload CSV</span>, the <span class="ui">Auto-schedule</span> switch, and on the right <span class="ui">☾</span> (dark mode) and <span class="ui">More ▾</span>.</td></tr>
+    <tr><td>Title bar</td><td>The chart name, a <b>● unsaved</b> marker, and a button showing where the chart is saved (📄 file, 📁 folder or 💻 browser). Click it to change where it's saved.</td></tr>
+    <tr><td>Project header</td><td>Project Name, SKU, Launch Date, Last Update, Confirmed Channels and Description. Click <span class="ui">▾</span> to fold it into a one-line summary.</td></tr>
+    <tr><td>View bar</td><td>Search, filters, <span class="ui">⚡ Critical path</span>, the baseline picker and the <span class="ui">📅</span> work calendar.</td></tr>
+    <tr><td>Task list (left)</td><td>Columns: Stage Gate, #, Task, Owner, Function, Status, Start, End, Days, %, Slip. Drag the divider to make it wider or narrower.</td></tr>
+    <tr><td>Timeline (right)</td><td>Bars, milestones (◆), dependency arrows, a <b>Today</b> line and a dashed <b>🚀 Launch</b> line. Days off are shaded and holidays are striped.</td></tr>
+    <tr><td>Owner tabs (bottom)</td><td>All tasks, one tab per owner, and Unassigned, each with a count and a snapshot.</td></tr>
+  </table>
+</section>
+
+<section id="new">
+  <h2><span class="n">3</span>Creating a chart</h2>
+  <p>Click <span class="ui">New</span> (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd>) or use the start screen. There are three ways to begin:</p>
+  <div class="cards">
+    <div class="card"><b>▤ Start from a template</b><small>A ready-made plan, laid out from your launch date or start date. See <a href="#templates">Templates</a>.</small></div>
+    <div class="card"><b>＋ Blank Ghant</b><small>An empty chart. Add tasks and milestones yourself.</small></div>
+    <div class="card"><b>⇪ Upload existing CSV</b><small>Bring in a schedule from Excel, Google Sheets, Smartsheet or MS Project. See <a href="#csv">Upload CSV</a>.</small></div>
+  </div>
+  <p>The start screen also lists up to 8 <b>recent charts</b> and has <span class="ui">Open a file from your computer…</span> and <span class="ui">▦ Portfolio view</span>. If you'd rather skip it, tick <span class="ui">Next time, reopen my last chart instead</span>.</p>
+</section>
+
+<section id="header">
+  <h2><span class="n">4</span>Project header</h2>
+  <p>Each chart has one header with the facts about the project:</p>
+  <ul>
+    <li><b>Project Name</b> and <b>SKU</b>.</li>
+    <li><b>Launch Date</b> shows as a dashed 🚀 line on the timeline. The critical path is measured against it, and the folded summary shows a countdown to it.</li>
+    <li><b>Last Update</b> is set to today automatically whenever the chart changes. You can also set it yourself.</li>
+    <li><b>Confirmed Channels</b>: type a channel and press <kbd>Enter</kbd> (or a comma) to add it as a chip. <kbd>Backspace</kbd> in an empty box removes the last one.</li>
+    <li><b>Description</b>: what is launching, for whom, and what success looks like.</li>
+  </ul>
+  <p>The header is included in Excel (a <b>Project</b> sheet), printouts and CSV exports.</p>
+</section>
+
+<section id="tasks">
+  <h2><span class="n">5</span>Tasks &amp; milestones</h2>
+  <h3>Adding</h3>
+  <p>Click <span class="ui">+ Task</span> (<kbd>N</kbd> or <kbd>Insert</kbd>) or <span class="ui">+ Milestone</span> (<kbd>M</kbd>). If you're on a person's owner tab, the new task is assigned to that person.</p>
+  <h3>Editing</h3>
+  <p>Double-click a row or a bar, or select it and press <kbd>Enter</kbd> or <kbd>F2</kbd>. The task window has:</p>
+  <table>
+    <tr><th>Field</th><th>Notes</th></tr>
+    <tr><td>Name</td><td>Required.</td></tr>
+    <tr><td>Start · End · Days</td><td>Change any one and the others follow. Days are working days (see <a href="#calendar">Working days</a>).</td></tr>
+    <tr><td>Owner · Function · Stage Gate</td><td>Dropdowns listing every name, team and gate already in the project, including ones from uploaded spreadsheets. Choose <span class="ui">＋ Add new…</span> to type a new one. Gates: R0, R1, R2, R3, D1, D2, D3, Post-Launch, or your own.</td></tr>
+    <tr><td>Status</td><td><span class="status s-on">On Track</span> <span class="status s-off">Off Track</span> <span class="status s-done">Complete</span> <span class="status s-nr">Not Required</span>. Off Track bars get a red outline. Not Required bars are faded and left out of progress.</td></tr>
+    <tr><td>Progress %</td><td>Fills the bar.</td></tr>
+    <tr><td>Color</td><td>Pick one of 12 preset colors from the grid.</td></tr>
+    <tr><td>Milestone · Group</td><td>A milestone is a single-day ◆. A group spans its sub-tasks.</td></tr>
+    <tr><td>⚠ Risk / Blocker</td><td>What could stop the task, or is stopping it now. Tasks with a risk show ⚠.</td></tr>
+    <tr><td>Notes</td><td>Free text.</td></tr>
+    <tr><td>Dependencies</td><td>Tasks that must finish (or start) first. See <a href="#schedule">Dates &amp; dependencies</a>.</td></tr>
+  </table>
+  <p><kbd>Enter</kbd> clicks OK. <span class="ui">⧉ Duplicate</span> saves the task and makes a copy. <span class="ui">Delete</span> removes it.</p>
+  <h3>Groups (phases) and sub-tasks</h3>
+  <ul>
+    <li><kbd>Tab</kbd> (or <span class="ui">→</span>) nests the selected task under the one above it. <kbd>Shift</kbd>+<kbd>Tab</kbd> (or <span class="ui">←</span>) moves it back out.</li>
+    <li>A group's bar spans its sub-tasks automatically.</li>
+    <li>A group's status is worked out from its sub-tasks: any Off Track makes it Off Track, and all Complete makes it Complete.</li>
+  </ul>
+  <h3>Reordering</h3>
+  <p><kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>Alt</kbd>+<kbd>↓</kbd> (or <span class="ui">↑ ↓</span>) moves a task, together with its sub-tasks. <kbd>↑</kbd> / <kbd>↓</kbd> on their own move the selection.</p>
+</section>
+
+<section id="schedule">
+  <h2><span class="n">6</span>Dates &amp; dependencies</h2>
+  <h3>Moving bars</h3>
+  <ul>
+    <li><b>Drag a bar</b> to move it.</li>
+    <li><b>Drag its left or right edge</b> to change the start or end.</li>
+    <li>Zoom with <span class="ui">Day · Week · Month</span>. <span class="ui">Today</span> scrolls to today.</li>
+  </ul>
+  <h3>Dependencies</h3>
+  <p>In the task window, under <span class="ui">Dependencies</span>, add the tasks that must happen first. Each link can be:</p>
+  <ul>
+    <li><b>After it finishes</b> (finish-to-start, FS): the usual kind.</li>
+    <li><b>Starts together</b> (start-to-start, SS): shown as a dashed arrow.</li>
+    <li>Plus a <b>lag</b> in working days, for example +2 to wait two days. A negative lag means overlap. Lags show on the chart (+2d).</li>
+  </ul>
+  <p>CSV and Excel write links in Microsoft Project style: <code>3FS+2d</code>, <code>4SS</code>.</p>
+  <h3>Auto-schedule</h3>
+  <p>With <span class="ui">Auto-schedule</span> ticked in the toolbar, moving a task pushes everything that depends on it later. With it off, nothing moves by itself and any conflicts show in red.</p>
+</section>
+
+<section id="calendar">
+  <h2><span class="n">7</span>Working days &amp; holidays</h2>
+  <p>Click <span class="ui">📅</span> in the view bar (or <span class="ui">More → Work calendar &amp; holidays…</span>).</p>
+  <ul>
+    <li><b>Count working days</b>: durations, dragging, dependency lags and slip skip days off and holidays. Untick it to use plain calendar days.</li>
+    <li><b>Working days</b>: choose which weekdays are worked (Mon–Fri by default).</li>
+    <li><b>Holidays</b>: add a date and a name (for example "Company shutdown"). <span class="ui">＋ Add US federal holidays</span> fills in this year and next.</li>
+    <li><b>Use this calendar for my new projects too</b> makes it your default.</li>
+  </ul>
+  <p>On the timeline, days off are shaded and holidays are striped. The 📅 button shows a summary such as "Mon–Fri".</p>
+</section>
+
+<section id="critical">
+  <h2><span class="n">8</span>Critical path</h2>
+  <p>Click <span class="ui">⚡ Critical path</span> to outline the chain of tasks that drives the launch date (or the project end if there's no launch date). Ghant shows how many working days of slack you have, or how late the plan is.</p>
+  <ul>
+    <li>Hover over a task to see its own slack.</li>
+    <li>Post-launch work (gate Post-Launch, or stand-alone tasks after launch) is measured to the project end instead.</li>
+    <li>Tick <span class="ui">Critical only</span> in the view bar to show just the critical tasks.</li>
+  </ul>
+</section>
+
+<section id="baselines">
+  <h2><span class="n">9</span>Baselines &amp; slip</h2>
+  <p>A baseline freezes the plan as it is today, so you can see how dates move afterwards. Save one at each approval.</p>
+  <ol>
+    <li>Open the baseline picker in the view bar and choose <span class="ui">＋ Save current plan as a baseline…</span></li>
+    <li>Name it after the approval, for example <i>R2 approval</i>.</li>
+  </ol>
+  <p>Faded bars show the baselined dates, and the <b>Slip</b> column shows how many working days each finish has moved (+ later, − earlier). You can keep several baselines and pick which one to compare against, or choose <span class="ui">No baseline</span>. <span class="ui">Delete a baseline…</span> removes one. Slip is included in Excel, CSV and printouts.</p>
+</section>
+
+<section id="filters">
+  <h2><span class="n">10</span>Search &amp; filters</h2>
+  <ul>
+    <li><b>Search</b> (<kbd>Ctrl</kbd>+<kbd>F</kbd>) looks through task names, owners, notes and more.</li>
+    <li><b>Status</b>, <b>Function</b> and <b>Stage Gate</b> filters: tick as many values as you like.</li>
+    <li><b>Past due</b>: unfinished tasks whose end date has passed.</li>
+    <li><b>Critical only</b>: tasks on the critical path.</li>
+  </ul>
+  <p>Filters combine with each other and with the owner tabs. The phases around matching tasks stay visible (greyed) for context. <span class="ui">Clear filters</span> or <kbd>Esc</kbd> resets them.</p>
+</section>
+
+<section id="multi">
+  <h2><span class="n">11</span>Editing many tasks</h2>
+  <ul>
+    <li><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+click adds a task to the selection, <kbd>Shift</kbd>+click selects a run, and <kbd>Ctrl</kbd>+<kbd>A</kbd> selects all visible tasks.</li>
+    <li><span class="ui">Edit together…</span> (<kbd>Ctrl</kbd>+<kbd>E</kbd>) changes the owner, function, status, gate, progress or color of all of them at once, or moves their dates by a number of working days (negative = earlier). Anything left on "keep as is" doesn't change.</li>
+    <li><span class="ui">⧉ Duplicate</span> (<kbd>Ctrl</kbd>+<kbd>D</kbd>) copies a task or a whole phase, keeping the links inside it.</li>
+    <li><span class="ui">Delete</span> (<kbd>Delete</kbd>) removes the whole selection. <kbd>Ctrl</kbd>+<kbd>Z</kbd> brings it back.</li>
+    <li><kbd>Esc</kbd> clears the selection.</li>
+  </ul>
+</section>
+
+<section id="owners">
+  <h2><span class="n">12</span>Owner tabs</h2>
+  <p>The tabs along the bottom show <b>All tasks</b>, one tab per owner, and <b>Unassigned</b>, each with a task count. A red dot means that person has Off Track work.</p>
+  <ul>
+    <li>Click a name to see only that person's tasks, with their phases greyed for context.</li>
+    <li>Each tab has a snapshot: open tasks, off track, past due, risks and the next finish.</li>
+    <li>New tasks added on a person's tab are assigned to them.</li>
+    <li><span class="ui">🖨 Print</span> on a person's tab offers a personal snapshot printout.</li>
+  </ul>
+</section>
+
+<section id="portfolio">
+  <h2><span class="n">13</span>Portfolio view</h2>
+  <p>Click <span class="ui">▦</span> in the toolbar (or <span class="ui">More → Portfolio view…</span>) to see every chart saved or opened on this computer, one row each:</p>
+  <ul>
+    <li>Project, current <b>gate</b>, <b>launch</b> date and days to go.</li>
+    <li><b>Health</b>: <i>Late</i> (the critical path runs past launch), <i>At risk</i> (a task is off track or past due), <i>On track</i> or <i>Complete</i>.</li>
+    <li>Progress, off-track / past-due / risk counts, <b>slip</b> against the baseline, <b>slack</b> before launch, last update and a mini timeline.</li>
+  </ul>
+  <p>Click a column heading to sort, or a row to open the chart. <span class="ui">Add project files…</span> brings in charts saved elsewhere. <span class="ui">Export CSV</span> saves the table.</p>
+</section>
+
+<section id="templates">
+  <h2><span class="n">14</span>Templates</h2>
+  <h3>Built-in templates</h3>
+  <ul>
+    <li><b>Stage-gate product launch</b>: R0 Concept → R1 Feasibility → R2 Planning → R3 Approval → D1 Design → D2 Validation → D3 Production → Launch → Post-Launch. 32 tasks across 11 functions, with gate-review milestones and typical durations, all linked (about 35 weeks).</li>
+    <li><b>Simple project</b>: Plan → Deliver → Close.</li>
+    <li><b>Example: website launch</b>: a filled-in example to explore.</li>
+  </ul>
+  <h3>Setting one up</h3>
+  <p>Enter a project name and SKU, then plan from either a <b>launch date</b> (Ghant counts backwards) or a <b>start date</b> (it counts forwards), on working days. Ghant warns you if the plan would have had to start in the past. Every task keeps its length and links, and progress, status and risks start fresh. Tick <span class="ui">Keep the owners saved in the template</span> to keep owners.</p>
+  <h3>Your own templates</h3>
+  <p><span class="ui">More → Save as template…</span> turns the open chart into a template (tasks, phases, gates, links and lengths). Progress, status and risks are left out. Tick <span class="ui">Keep owners</span> if the same team runs the plan each time. Your templates appear under <b>Your templates</b> in the template picker.</p>
+</section>
+
+<section id="csv">
+  <h2><span class="n">15</span>Upload CSV</h2>
+  <p>Save your spreadsheet as CSV, then click <span class="ui">Upload CSV</span>. Ghant matches the columns for you and shows a preview.</p>
+  <ol>
+    <li>Check each column match and fix any that are wrong. Less common fields are under <span class="ui">More columns</span>.</li>
+    <li>Choose how dates are written: <b>Month/Day/Year</b> or <b>Day/Month/Year</b>.</li>
+    <li>Import into <b>a new chart</b> or <b>add to the chart that's open now</b>.</li>
+  </ol>
+  <p>Ghant understands columns like Task, Start, End/Due, Days/Duration, Owner/Assigned to, Function/Team, Stage Gate, Status/RAG, Progress/% Complete, Risk/Issues, Notes, Dependencies/Predecessors, Parent, WBS/Outline, ID, Milestone, Group and Color. It handles semicolons and tabs, title rows above the header, and phases shown by indenting task names.</p>
+  <div class="tip">Need a starting file? <span class="ui">More → Download CSV template</span>.</div>
+</section>
+
+<section id="export">
+  <h2><span class="n">16</span>Excel, print &amp; exports</h2>
+  <table>
+    <tr><th>Output</th><th>How</th><th>What you get</th></tr>
+    <tr><td>Excel</td><td><span class="ui">Excel</span> button</td><td>An <code>.xlsx</code> workbook with a <b>Project</b> sheet (the header), a <b>Tasks</b> sheet (real dates, % progress, filters, slip) and a colored <b>Gantt</b> timeline sheet.</td></tr>
+    <tr><td>Print / PDF</td><td><span class="ui">🖨 Print</span> or <kbd>Ctrl</kbd>+<kbd>P</kbd></td><td>Landscape or portrait; Letter, A4, Legal or Tabloid; the timeline and/or the task table. The whole project is fitted to the page width. To make a PDF, choose <b>Save as PDF</b> (or <b>Microsoft Print to PDF</b>) as the printer.</td></tr>
+    <tr><td>CSV</td><td><span class="ui">More → Export CSV</span></td><td>A spreadsheet-friendly list of tasks that Ghant can also read back in.</td></tr>
+    <tr><td>JSON</td><td><span class="ui">More → Export JSON</span></td><td>A complete copy of the chart. Bring it back with <span class="ui">More → Import JSON…</span></td></tr>
+  </table>
+</section>
+
+<section id="saving">
+  <h2><span class="n">17</span>Saving &amp; your files</h2>
+  <p>Press <span class="ui">Save</span> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) once. After that, changes <b>autosave</b> a moment after you make them. <span class="ui">Save as…</span> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>) saves a copy under a new name. <kbd>Ctrl</kbd>+<kbd>S</kbd>, <kbd>Ctrl</kbd>+<kbd>P</kbd> and <kbd>Ctrl</kbd>+<kbd>O</kbd> work even while you're typing in a field.</p>
+  <h3>Chrome or Edge (web)</h3>
+  <ul>
+    <li><b>Save a file</b>: Save opens the normal Save As window, so you can pick any folder and file name (<code>.ghant.json</code>). The suggested name is the Project Name. <span class="ui">Open → Open a file from your computer…</span> opens any saved chart.</li>
+    <li><b>Or keep all charts in one folder</b> (for example <code>Documents\Ghant</code>): Ghant creates <code>projects/</code>, <code>backups/</code>, <code>exports/</code>, <code>templates/</code> and <code>settings.json</code> inside it, and keeps backups of earlier versions.</li>
+    <li>The 📄 / 📁 / 💻 button next to the chart name shows where the chart is saved. Click it to change.</li>
+    <li>After a browser restart, Chrome may ask you to click <b>Allow</b> or <b>Save</b> once before Ghant can write again.</li>
+  </ul>
+  <h3>Firefox, Safari and phones</h3>
+  <p>These browsers can't let websites pick save locations, so charts are kept in the browser's private storage on that computer. <span class="ui">Save as…</span> also downloads a <code>.ghant.json</code> copy. Use <span class="ui">Export JSON</span> to keep extra copies.</p>
+  <h3>Desktop version</h3>
+  <p>Charts are saved in <code>Documents/Ghant/projects</code>, with the last 20 versions of each in <code>backups/</code>. <span class="ui">More → Where are my files?</span> shows the exact paths and opens the folder.</p>
+  <div class="warn">Clearing your browser's site data removes charts kept in browser storage. If you work in Firefox or Safari, export a JSON copy of important charts now and then.</div>
+</section>
+
+<section id="install">
+  <h2><span class="n">18</span>Install, offline &amp; updates</h2>
+  <ul>
+    <li><b>Install app</b> (Chrome/Edge): click <span class="ui">Install app</span> in the toolbar, or the install icon in the address bar. Ghant gets a desktop and Start menu icon and opens in its own window.</li>
+    <li><b>Offline</b>: once Ghant has been loaded, it opens and works without an internet connection.</li>
+    <li><b>Updates</b>: when a new version goes live while Ghant is open, you'll see "Ghant was updated. Reload". Click <span class="ui">Reload</span>; your chart is saved first. The version number is at the bottom of the <span class="ui">More</span> menu.</li>
+    <li><b>Dark mode</b>: <span class="ui">☾ / ☀</span> or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>. Until you pick, Ghant follows your computer's light/dark setting.</li>
+  </ul>
+</section>
+
+<section id="keys">
+  <h2><span class="n">19</span>Keyboard shortcuts</h2>
+  <p>On a Mac, use <kbd>⌘</kbd> wherever it says <kbd>Ctrl</kbd>.</p>
+  <table>
+    <tr><th>Keys</th><th>Action</th></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd></td><td>New chart (start screen)</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td>Open</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></td><td>Save / Save as…</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td>Print / PDF</td></tr>
+    <tr><td><kbd>N</kbd> or <kbd>Insert</kbd></td><td>Add task</td></tr>
+    <tr><td><kbd>M</kbd></td><td>Add milestone</td></tr>
+    <tr><td><kbd>Enter</kbd> or <kbd>F2</kbd></td><td>Edit the selected task (or Edit together for several)</td></tr>
+    <tr><td><kbd>Delete</kbd></td><td>Delete the selected task(s)</td></tr>
+    <tr><td><kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>Make a sub-task / move out of the group</td></tr>
+    <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Select the task above / below</td></tr>
+    <tr><td><kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>Alt</kbd>+<kbd>↓</kbd></td><td>Move the task up / down</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>D</kbd></td><td>Duplicate</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>A</kbd></td><td>Select all visible tasks</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>E</kbd></td><td>Edit together (with several selected)</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td>Undo / Redo</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>Search</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td>Clear the selection, then the filters</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd></td><td>Dark / light mode</td></tr>
+    <tr><td><kbd>F1</kbd></td><td>Open this manual</td></tr>
+  </table>
+</section>
+
+<section id="more">
+  <h2><span class="n">20</span>The More menu</h2>
+  <table>
+    <tr><th>Item</th><th>What it does</th></tr>
+    <tr><td>Export Excel / CSV / JSON</td><td>See <a href="#export">Excel, print &amp; exports</a>.</td></tr>
+    <tr><td>Import JSON…</td><td>Opens a chart exported as JSON.</td></tr>
+    <tr><td>Upload CSV… · Download CSV template</td><td>See <a href="#csv">Upload CSV</a>.</td></tr>
+    <tr><td>Print / Save as PDF…</td><td>The print window.</td></tr>
+    <tr><td>New from a template… · Save as template…</td><td>See <a href="#templates">Templates</a>.</td></tr>
+    <tr><td>Portfolio view…</td><td>See <a href="#portfolio">Portfolio view</a>.</td></tr>
+    <tr><td>Rename chart… · Delete chart…</td><td>Rename or delete a chart kept by Ghant. For a chart saved as your own file, Delete only removes it from Ghant's recent list; the file stays on your computer.</td></tr>
+    <tr><td>Work calendar &amp; holidays…</td><td>See <a href="#calendar">Working days &amp; holidays</a>.</td></tr>
+    <tr><td>Manual</td><td>Opens this manual in a new tab.</td></tr>
+    <tr><td>Choose save folder… / Open data folder</td><td>Where Ghant keeps charts (web / desktop).</td></tr>
+    <tr><td>Where are my files?</td><td>Shows exactly where charts, backups, exports and templates are stored.</td></tr>
+    <tr><td>Quit Ghant</td><td>Desktop version only: saves and closes Ghant.</td></tr>
+  </table>
+</section>
+
+<section id="faq">
+  <h2><span class="n">21</span>Troubleshooting &amp; FAQ</h2>
+  <h3>Is my data uploaded anywhere?</h3>
+  <p>No. Charts are saved only on your computer. The page has a security rule (Content-Security-Policy) that only lets it talk to the site it came from, so it can't send your charts to any server. GitHub hosts the app's code only.</p>
+  <h3>Chrome asks me to "Allow" or "Save" again</h3>
+  <p>That's normal after a browser restart. Click it once and Ghant can write to your file or folder again.</p>
+  <h3>A task turned red</h3>
+  <p>Either it's <b>Off Track</b>, or <span class="ui">Auto-schedule</span> is off and the task starts before a task it depends on has finished. Move it, or turn Auto-schedule back on.</p>
+  <h3>Durations look a day or two different from the calendar</h3>
+  <p>Days are counted as <b>working days</b>, skipping weekends and holidays. Change this under <span class="ui">📅</span>.</p>
+  <h3>I deleted something by mistake</h3>
+  <p>Press <kbd>Ctrl</kbd>+<kbd>Z</kbd>. In folder mode and the desktop version, earlier versions are also kept in <code>backups/</code>.</p>
+  <h3>How do I share a chart with a colleague?</h3>
+  <p>Send them the <code>.ghant.json</code> file (they open it with <span class="ui">Open → Open a file from your computer…</span> or <span class="ui">Import JSON…</span>), or send an Excel or PDF export for read-only viewing.</p>
+  <h3>The app looks out of date</h3>
+  <p>Reload the page. If a new version is ready, Ghant shows "Ghant was updated. Reload".</p>
+</section>
+
+<p class="foot">Ghant · your charts stay on your computer · <a href="./">Back to Ghant</a></p>
+</main>
+</div>
+</body>
+</html>
